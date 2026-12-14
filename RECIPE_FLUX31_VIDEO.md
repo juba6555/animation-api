@@ -67,4 +67,11 @@ FLUX 3.1 Video returns an audio track; Kemet clips do not use it.
 | 1 | `@1-ep15-s04-sitdown-1080x` | 30 | 5.04 s, 704×1280, 24 fps, 121 frames, 3.41 MB, AAC audio; identity held; arm jump at ~2–3 s |
 | 2 | `ep22_s11_commander` (uploaded) | 32.5 | 5.04 s, 704×1280, 24 fps, 121 frames, 4.70 MB, AAC audio; head turn out and back, no hands or arms in frame, identity held |
 
-Balance after clip 2: **2,089 credits** (~64 clips of 5 s).
+| 3 | `ep23_s11_scholar` (uploaded) | 30 | 5.04 s, 704×1280, 24 fps, 121 frames, 4.20 MB, AAC audio; head turns left and returns to camera; hands stay on the scroll but the grip is not pixel-stable |
+
+Balance after clip 3: **2,059 credits** (~68 clips of 5 s).
+
+**Note on hands:** when the plate has hands in frame, "hands not visible" is the wrong instruction (the
+model starts erasing them). Say instead: `hands hold the scroll perfectly still, no finger or arm
+movement`. Even then the grip drifts a little between frames — acceptable for a 2–3 s insert, not for a
+long hold.

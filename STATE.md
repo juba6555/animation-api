@@ -103,6 +103,10 @@ Deployment state after this change (verified live, 2026-12-14 05:16 UTC):
   fallback, and `/v1/limits` then reported `quota.blocked=true` with that message. Nothing fails silently.
 - `generative_space` reports `available: true` on a fresh instance and flips to `false` once the quota
   refusal is recorded, for 6 hours.
+- A degraded job now says so in its own result: `degraded: true` plus
+  `generative_fallback: {code, message}` carrying the Space's exact refusal, so a caller never has to
+  guess whether it got generative motion or the deterministic fallback. Verified live 05:18 UTC
+  (job succeeded in 6.5 s, tier still2motion, degraded true).
 
 What the code does about it: `app/render/generative.py` remembers the quota refusal for 6 hours and skips
 the Space round trip, `/v1/limits` reports `quota.blocked`, and every request still returns a clip via

@@ -95,6 +95,15 @@ Measured at 07:10 EET with the Kemet plate `ep15_s04_sitdown` and the account to
 - `Wan-AI/Wan2.1` (the official Space) is in `RUNTIME_ERROR` right now, so the Wan2.1 + Pixar LoRA route
   has no working host at this moment either.
 
+Deployment state after this change (verified live, 2026-12-14 05:16 UTC):
+- Render service rebuilt with `HF_TOKEN` in its environment (the account's fine-grained token), so the
+  public API now makes *authenticated* Space calls, not anonymous ones. The live error changed from
+  "Authenticate with a Hugging Face token" to the PRO quota message, which proves the token is wired.
+- `POST /v1/generate` with `tier=generative` and the Kemet plate returned a clip in 9.5 s through the
+  fallback, and `/v1/limits` then reported `quota.blocked=true` with that message. Nothing fails silently.
+- `generative_space` reports `available: true` on a fresh instance and flips to `false` once the quota
+  refusal is recorded, for 6 hours.
+
 What the code does about it: `app/render/generative.py` remembers the quota refusal for 6 hours and skips
 the Space round trip, `/v1/limits` reports `quota.blocked`, and every request still returns a clip via
 `still2motion` instead of failing. `GENERATIVE_ENABLED=false` by default; the code path exists

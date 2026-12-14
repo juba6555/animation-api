@@ -141,6 +141,15 @@ to the deterministic renderer on any failure. Two tests cover both branches with
   32.5 credits, balance 2,089. No hands or arms entered frame; identity held. This is the pattern for
   talking-head shots.
 
+## CI incident (2026-12-14 12:25 EET)
+
+CI went red on commit `63888de7`: `test_generate_end_to_end` expected 128×128 but got 640, and
+`test_deterministic_seed` hit `KeyError: 'sha256'`. Cause: with `GENERATIVE_ENABLED` defaulting to true,
+the test suite had network access on the runner, called an anonymous public Space, and got a real
+640×640 video back — so the "deterministic renderer" assertions ran against a generative result.
+Fix: `tests/conftest.py` sets `GENERATIVE_ENABLED=false`; the generative branches are exercised only
+through mocked tests. Lesson: tests must never depend on the network.
+
 ## Next step
 
 Nothing is open for v0.1.0. Optional follow-ups:

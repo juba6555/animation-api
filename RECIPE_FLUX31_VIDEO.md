@@ -69,7 +69,22 @@ FLUX 3.1 Video returns an audio track; Kemet clips do not use it.
 
 | 3 | `ep23_s11_scholar` (uploaded) | 30 | 5.04 s, 704×1280, 24 fps, 121 frames, 4.20 MB, AAC audio; head turns left and returns to camera; hands stay on the scroll but the grip is not pixel-stable |
 
-Balance after clip 3: **2,059 credits** (~68 clips of 5 s).
+| 4 | `ep24_s02_queen_v3` (Nefertiti bust, uploaded) | 30 | 5.04 s, 704×1280, 121 frames, 3.65 MB, AAC; head turns ~35° toward the light, empty left eye socket stayed empty in every frame, crown/collar/base identical; push-in crops the top of the crown by the last frame |
+
+Balance after clip 4: **2,024 credits** (~67 clips of 5 s).
+
+**Statue pattern (clip 4 prompt, worked first try):**
+
+```
+the left eye socket stays empty for the whole clip, no iris appears, slow head turn toward the
+light, about 35 degrees, eyes stay still with no blink, no mouth movement, no facial expression
+change, rigid carved stone surface, no other movement in the frame, subtle light shift across the
+stone, very slight camera push-in, keep the crown, the collar and every carved detail exactly
+identical to the reference image, cinematic
+```
+
+Two lessons: put the one thing that must not change **first** in the prompt (it gets more weight), and
+if the top of the head matters, drop the push-in (`camera locked off`) or the last frames crop it.
 
 **Note on hands:** when the plate has hands in frame, "hands not visible" is the wrong instruction (the
 model starts erasing them). Say instead: `hands hold the scroll perfectly still, no finger or arm

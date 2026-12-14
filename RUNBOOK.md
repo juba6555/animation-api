@@ -31,5 +31,13 @@ The app keeps no schema migrations, so a rollback is a pure code revert. Tag eve
 
 ## Secrets
 
-No secret is needed at runtime. If a future tier needs a token, put it in the host's environment
-settings, never in the repo. `scripts/check_secrets.py` runs in CI.
+The only runtime secret is `HF_TOKEN` (a fine-grained Hugging Face token, `repo.write` on the owner's
+account). It lives in the Render service's Environment tab and is used to attribute generative Space
+calls to the account's ZeroGPU quota. It is never in the repo; `scripts/check_secrets.py` and CI block
+commits that contain a token-shaped string.
+
+Rotating it: create a new token on huggingface.co/settings/tokens, update the Render environment
+variable, save (Render redeploys), then revoke the old token.
+
+`GENERATIVE_ENABLED` (default `true`), `GENERATIVE_SPACES` (comma-separated Space list, first is
+primary), and `GENERATIVE_TIMEOUT_S` (default 300) control the generative tier.

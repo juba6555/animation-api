@@ -1,0 +1,343 @@
+openapi: 3.1.0
+info:
+  title: Juba Animation API
+  description: Free, public, asynchronous animation API. Send a still image, get an
+    MP4 back. Tier 1 (still2motion) runs on CPU with no quota. Generative GPU tiers
+    are documented in /v1/models.
+  version: 0.1.0
+paths:
+  /health:
+    get:
+      summary: Health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /ready:
+    get:
+      summary: Ready
+      operationId: ready_ready_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /v1/generate:
+    post:
+      summary: Generate
+      operationId: generate_v1_generate_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateRequest'
+        required: true
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobAccepted'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/jobs/{job_id}:
+    get:
+      summary: Get Job
+      operationId: get_job_v1_jobs__job_id__get
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      summary: Cancel Job
+      operationId: cancel_job_v1_jobs__job_id__delete
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/jobs/{job_id}/video:
+    get:
+      summary: Get Video
+      operationId: get_video_v1_jobs__job_id__video_get
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/models:
+    get:
+      summary: Models
+      operationId: models_v1_models_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /v1/limits:
+    get:
+      summary: Limits
+      operationId: limits_v1_limits_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /v1/warmup:
+    post:
+      summary: Warmup
+      operationId: warmup_v1_warmup_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WarmupResult'
+components:
+  schemas:
+    GenerateRequest:
+      properties:
+        image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Url
+          description: Public http(s) URL of a still image (png/jpg/webp).
+        image_base64:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Base64
+          description: 'Base64 (optionally data: URI) still image.'
+        prompt:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Prompt
+          description: Optional description of the shot; recorded, not used for pixels.
+        duration_s:
+          type: number
+          title: Duration S
+          description: Clip length in seconds.
+          default: 5.0
+        fps:
+          type: integer
+          title: Fps
+          description: Frames per second.
+          default: 24
+        width:
+          type: integer
+          title: Width
+          description: Output width in pixels (even).
+          default: 720
+        height:
+          type: integer
+          title: Height
+          description: Output height in pixels (even).
+          default: 1280
+        motion:
+          type: string
+          title: Motion
+          description: push_in | pull_out | pan_right | pan_left | handheld
+          default: push_in
+        seed:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Seed
+          description: Deterministic seed; same seed + same input = same clip.
+        tier:
+          type: string
+          title: Tier
+          description: auto | still2motion | gpu
+          default: auto
+      type: object
+      title: GenerateRequest
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    JobAccepted:
+      properties:
+        job_id:
+          type: string
+          title: Job Id
+        status:
+          type: string
+          title: Status
+        tier:
+          type: string
+          title: Tier
+        created_at:
+          type: string
+          title: Created At
+        status_url:
+          type: string
+          title: Status Url
+        video_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Video Url
+        request_id:
+          type: string
+          title: Request Id
+      type: object
+      required:
+      - job_id
+      - status
+      - tier
+      - created_at
+      - status_url
+      - request_id
+      title: JobAccepted
+    JobView:
+      properties:
+        job_id:
+          type: string
+          title: Job Id
+        status:
+          type: string
+          title: Status
+        tier:
+          type: string
+          title: Tier
+        created_at:
+          type: string
+          title: Created At
+        updated_at:
+          type: string
+          title: Updated At
+        request_id:
+          type: string
+          title: Request Id
+        params:
+          additionalProperties: true
+          type: object
+          title: Params
+        result:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Result
+        error:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Error
+      type: object
+      required:
+      - job_id
+      - status
+      - tier
+      - created_at
+      - updated_at
+      - request_id
+      - params
+      title: JobView
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    WarmupResult:
+      properties:
+        ok:
+          type: boolean
+          title: Ok
+        warmup_ms:
+          type: integer
+          title: Warmup Ms
+        version:
+          type: string
+          title: Version
+      type: object
+      required:
+      - ok
+      - warmup_ms
+      - version
+      title: WarmupResult

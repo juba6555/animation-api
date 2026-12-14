@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 */6 * * *"   # uptime probe every 6 hours
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: deps
+        run: pip install -r requirements.txt pytest
+      - name: secrets
+        run: python scripts/check_secrets.py
+      - name: tests
+        run: python -m pytest -q
+      - name: openapi
+        run: |
+          python -c "import json,sys; from app.main import app; json.dump(app.openapi(), open('/tmp/openapi.json','w'), indent=1)"
+          python -c "import json; d=json.load(open('/tmp/openapi.json')); assert '/v1/generate' in d['paths']; print('openapi ok', len(d['paths']), 'paths')"
+
+  smoke:
+    needs: test
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt pytest
+      - name: live smoke test
+        env:
+          API_BASE: ${{ vars.API_BASE }}
+        run: |
+          if [ -z "$API_BASE" ]; then echo "API_BASE repo variable not set yet"; exit 0; fi
+          python scripts/smoke_test.py "$API_BASE"
+      - name: open an issue when the probe fails
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.create({
+              owner: context.repo.owner, repo: context.repo.repo,
+              title: 'Uptime probe failed',
+              body: `The scheduled smoke test failed at ${new Date().toISOString()}. See the workflow run for details.`,
+            })

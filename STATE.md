@@ -4,7 +4,14 @@ _Last updated: 2026-12-14 00:38 UTC by the build agent (session 1)._
 
 ## Current status
 
-**Deployed and verified.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.1.0 verified, no open tasks.** Public base URL: https://animation-api-07sq.onrender.com
+
+Final verification round (2026-12-14 00:48 UTC):
+- CI green on the latest commit `0005005d` (three consecutive green runs).
+- `scripts/smoke_test.py https://animation-api-07sq.onrender.com`: `/health` 200, `/ready` 200,
+  `/v1/limits` 200, `/v1/models` 200, `POST /v1/generate` 202 → job succeeded in 25.1 s,
+  `GET .../video` 200, 151,006 bytes, ffprobe h264 480×854, 54 frames, 3.000 s.
+- Repo variable `API_BASE` is set to the live URL, so the 6-hourly uptime probe runs against it.
 
 Live proof (2026-12-14 00:37 UTC, from the agent's own shell, not a dashboard claim):
 - `GET /health` → 200 `{"status":"ok","version":"0.1.0","uptime_s":10}`
@@ -78,6 +85,8 @@ Decision (2026-12-14, after the CPU-basic test): **generative is closed.** The p
 to the deterministic renderer on any failure. Two tests cover both branches with a mocked Space.
 
 ## Next step
+
+Nothing is open for v0.1.0. Optional follow-ups:
 
 1. Set the GitHub repo variable `API_BASE=https://animation-api-07sq.onrender.com` so the scheduled
    uptime probe in `.github/workflows/ci.yml` runs against the live service.

@@ -110,6 +110,7 @@ class Runner:
         ]
 
         last_error: Optional[Dict[str, Any]] = None
+        generative_note: Optional[Dict[str, Any]] = None
 
         # 1) generative backend (public Space) when the caller wants it and it is enabled
         if generative.enabled() and params.get("tier") in (None, "auto", "generative"):
@@ -133,6 +134,7 @@ class Runner:
                     "code": ErrorCode.GENERATIVE_FAILED,
                     "message": f"generative backend failed: {str(exc)[:300]}",
                 }
+                generative_note = last_error
 
         # 2) deterministic CPU renderer, with one lighter retry
         for index, attempt in enumerate(attempts):
@@ -141,7 +143,9 @@ class Runner:
                     image_bytes, out_path, deadline=deadline, **attempt
                 )
                 info["attempts"] = index + 1
-                info["degraded"] = index > 0
+                info["degraded"] = index > 0 or generative_note is not None
+                if generative_note is not None:
+                    info["generative_fallback"] = generative_note
                 info["elapsed_ms"] = int((time.time() - started) * 1000)
                 info.pop("path", None)
                 self.store.update(job_id, status="succeeded", result=info)

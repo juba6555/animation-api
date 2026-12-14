@@ -35,17 +35,20 @@ dust drifts through the sunset light; slow subtle camera push in; photorealistic
 Result: identity held for the whole clip, head turned from three-quarter to profile, background stable.
 **Defect:** between ~2 s and ~3 s the forearm jumped from resting on the knee to folded on the chest.
 
-## Prompt for a face-only clip (clip 2, not run yet)
+## Prompt for a face-only clip (clip 2 — this one worked)
 
 ```
-Slow head turn to profile and back, light chest breathing only, slow quiet camera push-in.
-No arm movement, hands stay still. No shoulder movement, no body movement, no walking.
-Keep every face feature, headwrap, beard and clothing exactly identical to the reference image.
-Cinematic photorealistic lighting.
+slow head turn to the right then back to camera, subtle breathing, slight camera push-in,
+hands not visible, no arms, no body movement, steady identity, cinematic torchlight
 ```
 
-Rationale: the defect in clip 1 came from the model animating the arm. Naming the arms and shoulders
-explicitly is the only lever we have; there is no negative-prompt field in Studio.
+Rationale: the defect in clip 1 came from the model animating the arm. The plate for clip 2 has no
+hands in frame at all, and naming "hands not visible, no arms, no body movement" is the only lever we
+have — Studio has no negative-prompt field.
+
+Result (clip 2, plate `ep22_s11_commander`): head turns to profile and returns to camera, no hands or
+arms ever enter frame, identity and background hold, camera pushes in slightly. This is the pattern to
+reuse for talking-head shots.
 
 ## Post-processing (do this before it enters an episode)
 
@@ -62,5 +65,6 @@ FLUX 3.1 Video returns an audio track; Kemet clips do not use it.
 | Clip | Plate | Credits | Result |
 |---|---|---|---|
 | 1 | `@1-ep15-s04-sitdown-1080x` | 30 | 5.04 s, 704×1280, 24 fps, 121 frames, 3.41 MB, AAC audio; identity held; arm jump at ~2–3 s |
+| 2 | `ep22_s11_commander` (uploaded) | 32.5 | 5.04 s, 704×1280, 24 fps, 121 frames, 4.70 MB, AAC audio; head turn out and back, no hands or arms in frame, identity held |
 
-Balance after clip 1: **2,121 credits**.
+Balance after clip 2: **2,089 credits** (~64 clips of 5 s).

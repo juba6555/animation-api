@@ -136,7 +136,10 @@ to the deterministic renderer on any failure. Two tests cover both branches with
   so the clip is a test, not episode material. Next clip: face plate, head turn only, arms named as static.
 - The public API still cannot serve generative output: the ZeroGPU allowance was still exhausted at
   12:12 EET. FLUX Studio is a browser-only, per-clip manual route with ~70 clips of credit left.
-- Pending: the face plate for clip 2 (not present in this agent's /downloads).
+- Clip 2 (face plate `ep22_s11_commander`, prompt "slow head turn to the right then back to camera,
+  hands not visible, no arms, no body movement"): 5.04 s, 704×1280, 24 fps, 121 frames, 4.70 MB,
+  32.5 credits, balance 2,089. No hands or arms entered frame; identity held. This is the pattern for
+  talking-head shots.
 
 ## Next step
 

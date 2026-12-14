@@ -127,6 +127,17 @@ the Space round trip, `/v1/limits` reports `quota.blocked`, and every request st
 (`app/render/generative.py`, runtime endpoint discovery, primary + backup Space, timeouts) and falls back
 to the deterministic renderer on any failure. Two tests cover both branches with a mocked Space.
 
+## Maintenance session close-out (2026-12-14 12:20 EET)
+
+- v0.1.1 deployed and live (`/health` → `0.1.1`); 34 tests green; secrets scan clean; CI green.
+- One real generative clip produced through FLUX 3.1 Video (see `RECIPE_FLUX31_VIDEO.md`): 5.04 s,
+  704×1280, 24 fps, 121 frames, 3.41 MB, AAC audio, 30 credits, balance 2,121.
+  Verdict from the operator: identity held, head turn real, but the forearm jumps between ~2 s and ~3 s,
+  so the clip is a test, not episode material. Next clip: face plate, head turn only, arms named as static.
+- The public API still cannot serve generative output: the ZeroGPU allowance was still exhausted at
+  12:12 EET. FLUX Studio is a browser-only, per-clip manual route with ~70 clips of credit left.
+- Pending: the face plate for clip 2 (not present in this agent's /downloads).
+
 ## Next step
 
 Nothing is open for v0.1.0. Optional follow-ups:

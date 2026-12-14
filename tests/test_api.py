@@ -208,9 +208,9 @@ def test_render_failure_is_structured(client, png_b64, monkeypatch):
 def test_models_and_limits(client):
     models = client.get("/v1/models").json()
     ids = [m["id"] for m in models["models"]]
-    assert "still2motion" in ids and "wan22_gpu" in ids
+    assert "still2motion" in ids and "generative_space" in ids
     limits = client.get("/v1/limits").json()
-    assert limits["tier_gpu"]["available"] is False
+    assert limits["tier_generative"]["available"] is False
     assert limits["rate_limit"]["per_hour_per_client"] > 0
     assert limits["queue"]["capacity"] >= 0
 

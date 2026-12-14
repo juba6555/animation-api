@@ -1,10 +1,29 @@
 # STATE
 
-_Last updated: 2026-12-14 02:35 UTC by the build agent (session 1)._
+_Last updated: 2026-12-14 00:38 UTC by the build agent (session 1)._
 
 ## Current status
 
-Code complete and tested locally. **Not deployed yet.** No public URL exists.
+**Deployed and verified.** Public base URL: https://animation-api-07sq.onrender.com
+
+Live proof (2026-12-14 00:37 UTC, from the agent's own shell, not a dashboard claim):
+- `GET /health` → 200 `{"status":"ok","version":"0.1.0","uptime_s":10}`
+- `GET /ready` → 200, ffmpeg+ffprobe present, renderer self-test 1365 ms
+- `POST /v1/generate` 1 s 256×256 → job succeeded in 2.1 s, `GET .../video` returned 23,264 bytes,
+  ffprobe: h264 256×256, 12 frames, 1.000 s
+- `POST /v1/generate` 3 s 480×854 → job succeeded in 23.7 s, 214,866 bytes, ffprobe: h264 480×854, 54 frames
+
+Measured cost on the free instance (0.1 CPU): ~0.44 s per frame at 480×854. 720×1280 extrapolates to
+~2.5 min for 5 s, so the documented defaults stay small.
+
+## Hugging Face refusal (literal)
+
+`POST https://huggingface.co/api/repos/create` with `repo_type=space&space_sdk=docker` returned
+`402 Payment Required`:
+
+> Static Spaces are free for everyone, but hosting Gradio and Docker Spaces on free cpu-basic requires a PRO subscription. Subscribe at https://huggingface.co/pro
+
+The pricing page also lists "Host ZeroGPU, Gradio & Docker Spaces" as a PRO feature.
 
 | Item | State |
 |---|---|

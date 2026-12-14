@@ -150,6 +150,12 @@ the test suite had network access on the runner, called an anonymous public Spac
 Fix: `tests/conftest.py` sets `GENERATIVE_ENABLED=false`; the generative branches are exercised only
 through mocked tests. Lesson: tests must never depend on the network.
 
+## North-star goal (from the operator, 2026-12-14)
+
+The public API must produce a real generative clip from a face plate with no human in the loop.
+Current gap: the API serves 2.5D itself; the generative path is either a public Space gated by the
+account's ZeroGPU quota or a manual FLUX Studio session. First move: try a BFL API key (see ROADMAP).
+
 ## Next step
 
 Nothing is open for v0.1.0. Optional follow-ups:

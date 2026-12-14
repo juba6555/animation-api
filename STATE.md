@@ -4,9 +4,22 @@ _Last updated: 2026-12-14 00:38 UTC by the build agent (session 1)._
 
 ## Current status
 
-**v0.1.0 verified, no open tasks.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.1.1.** Public base URL: https://animation-api-07sq.onrender.com
 
-Final verification round (2026-12-14 00:48 UTC):
+Maintenance session 2026-12-14 12:12 EET (10:12 UTC):
+- pytest 34 passed, `check_secrets.py` clean, `/health` 200.
+- Generative retry with the Kemet plate on `Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom`:
+  refused again at 12:12 EET with `You have exceeded your ZeroGPU runs limit. Subscribe to Hugging
+  Face PRO to get 40 min of ZeroGPU quota a day`. The free allowance is still spent.
+- Free-credit route that does work today: **FLUX 3.1 Video in FLUX Studio** on the channel account.
+  Produced one real 5 s 9:16 720p clip from the `ep15_s04_sitdown` plate for 30 credits (balance
+  2121/2500), ready in under 45 s, 3.41 MB mp4, stored in the account's Studio library.
+  It is not reachable from the public API (browser-only, session-authenticated asset URL).
+- Conclusion for the contract: the API's generative tier works mechanically and falls back honestly,
+  but real generative output needs either the daily ZeroGPU reset or an API key for a provider with
+  free credit. FLUX Studio remains the manual free path.
+
+Earlier verification round (2026-12-14 00:48 UTC):
 - CI green on the latest commit `0005005d` (three consecutive green runs).
 - `scripts/smoke_test.py https://animation-api-07sq.onrender.com`: `/health` 200, `/ready` 200,
   `/v1/limits` 200, `/v1/models` 200, `POST /v1/generate` 202 → job succeeded in 25.1 s,

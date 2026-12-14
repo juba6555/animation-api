@@ -1,0 +1,181 @@
+"""Request normalisation, image intake and SSRF guards."""
+import base64
+import binascii
+import ipaddress
+import os
+import socket
+import uuid
+from typing import Any, Dict, Tuple
+from urllib.parse import urlparse
+
+import httpx
+
+from .config import Settings
+from .errors import APIError, ErrorCode
+from .render.still2motion import MOTIONS
+
+MAX_REDIRECTS = 3
+
+
+def _fail(code: str, message: str, field: str, status: int = 422, **extra) -> APIError:
+    details = {"field": field}
+    details.update(extra)
+    return APIError(code, message, status=status, details=details)
+
+
+def _check_public_host(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise _fail(ErrorCode.INVALID_INPUT, "image_url must be http or https", "image_url")
+    host = parsed.hostname or ""
+    if not host:
+        raise _fail(ErrorCode.INVALID_INPUT, "image_url has no host", "image_url")
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror:
+        raise _fail(ErrorCode.IMAGE_FETCH_FAILED, f"cannot resolve host {host}", "image_url", status=422)
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise _fail(ErrorCode.INVALID_INPUT, "image_url must point at a public address", "image_url")
+
+
+def fetch_image_bytes(url: str, settings: Settings) -> bytes:
+    _check_public_host(url)
+    try:
+        with httpx.Client(timeout=20.0, follow_redirects=True, max_redirects=MAX_REDIRECTS) as client:
+            with client.stream("GET", url) as resp:
+                if resp.status_code >= 400:
+                    raise _fail(
+                        ErrorCode.IMAGE_FETCH_FAILED,
+                        f"image_url returned HTTP {resp.status_code}",
+                        "image_url",
+                        status=422,
+                    )
+                ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+                if ctype and not ctype.startswith("image/"):
+                    raise _fail(
+                        ErrorCode.IMAGE_UNSUPPORTED,
+                        f"image_url content-type is {ctype}, expected image/*",
+                        "image_url",
+                    )
+                chunks = []
+                total = 0
+                for chunk in resp.iter_bytes():
+                    total += len(chunk)
+                    if total > settings.max_image_bytes:
+                        raise _fail(
+                            ErrorCode.IMAGE_TOO_LARGE,
+                            f"image larger than {settings.max_image_bytes} bytes",
+                            "image_url",
+                        )
+                    chunks.append(chunk)
+                return b"".join(chunks)
+    except APIError:
+        raise
+    except httpx.HTTPError as exc:
+        raise _fail(ErrorCode.IMAGE_FETCH_FAILED, f"could not fetch image_url: {type(exc).__name__}", "image_url", status=422)
+
+
+def decode_base64_image(raw: str, settings: Settings) -> bytes:
+    payload = raw.strip()
+    if payload.startswith("data:"):
+        _, _, payload = payload.partition(",")
+    try:
+        data = base64.b64decode(payload, validate=False)
+    except (binascii.Error, ValueError):
+        raise _fail(ErrorCode.INVALID_INPUT, "image_base64 is not valid base64", "image_base64")
+    if not data:
+        raise _fail(ErrorCode.INVALID_INPUT, "image_base64 decoded to zero bytes", "image_base64")
+    if len(data) > settings.max_image_bytes:
+        raise _fail(ErrorCode.IMAGE_TOO_LARGE, f"image larger than {settings.max_image_bytes} bytes", "image_base64")
+    return data
+
+
+def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[str, Any], bytes]:
+    """Validate the payload, return (params, image_bytes)."""
+    image_url = body.get("image_url")
+    image_b64 = body.get("image_base64")
+    if bool(image_url) == bool(image_b64):
+        raise _fail(
+            ErrorCode.IMAGE_REQUIRED,
+            "send exactly one of image_url or image_base64",
+            "image_url",
+            hint="This deployment animates a still image; text-to-video needs a generative GPU tier.",
+        )
+
+    duration = float(body.get("duration_s", 5.0))
+    if not (settings.min_duration_s <= duration <= settings.max_duration_s):
+        raise _fail(
+            ErrorCode.INVALID_INPUT,
+            f"duration_s must be between {settings.min_duration_s} and {settings.max_duration_s}",
+            "duration_s",
+        )
+
+    fps = int(body.get("fps", settings.default_fps))
+    if not (settings.min_fps <= fps <= settings.max_fps):
+        raise _fail(ErrorCode.INVALID_INPUT, f"fps must be between {settings.min_fps} and {settings.max_fps}", "fps")
+
+    width = int(body.get("width", 720))
+    height = int(body.get("height", 1280))
+    if width % 2 or height % 2:
+        raise _fail(ErrorCode.INVALID_INPUT, "width and height must be even", "width")
+    if not (settings.min_side <= width <= settings.max_width):
+        raise _fail(ErrorCode.INVALID_INPUT, f"width must be between {settings.min_side} and {settings.max_width}", "width")
+    if not (settings.min_side <= height <= settings.max_height):
+        raise _fail(ErrorCode.INVALID_INPUT, f"height must be between {settings.min_side} and {settings.max_height}", "height")
+
+    motion = str(body.get("motion", "push_in")).lower()
+    if motion not in MOTIONS:
+        raise _fail(ErrorCode.INVALID_INPUT, f"motion must be one of {list(MOTIONS)}", "motion")
+
+    prompt = body.get("prompt")
+    if prompt is not None:
+        if not isinstance(prompt, str):
+            raise _fail(ErrorCode.INVALID_INPUT, "prompt must be a string", "prompt")
+        if len(prompt) > settings.max_prompt_chars:
+            raise _fail(ErrorCode.INVALID_INPUT, f"prompt longer than {settings.max_prompt_chars} characters", "prompt")
+
+    tier = str(body.get("tier", "auto")).lower()
+    if tier not in ("auto", "still2motion", "gpu"):
+        raise _fail(ErrorCode.INVALID_INPUT, "tier must be auto, still2motion or gpu", "tier")
+    if tier == "gpu":
+        raise APIError(
+            ErrorCode.GPU_TIER_DISABLED,
+            "The GPU tier is not enabled on this deployment.",
+            status=503,
+            details={
+                "why": "The account's free ZeroGPU quota (about 300 GPU-seconds/day) is reserved for the operator's production station.",
+                "use_instead": "tier=still2motion (default) or tier=auto",
+            },
+        )
+
+    seed = body.get("seed")
+    if seed is not None:
+        try:
+            seed = int(seed)
+        except (TypeError, ValueError):
+            raise _fail(ErrorCode.INVALID_INPUT, "seed must be an integer", "seed")
+
+    image = fetch_image_bytes(image_url, settings) if image_url else decode_base64_image(image_b64, settings)
+
+    params = {
+        "duration_s": duration,
+        "fps": fps,
+        "width": width,
+        "height": height,
+        "motion": motion,
+        "seed": seed,
+        "prompt": prompt,
+        "source": "url" if image_url else "base64",
+        "source_ref": (image_url or "")[:300],
+    }
+    return params, image
+
+
+def store_upload(data_dir: str, job_id: str, image: bytes) -> str:
+    path = os.path.join(data_dir, "uploads", f"{job_id}.img")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(image)
+    return path

@@ -1,0 +1,506 @@
+"""Public animation API: FastAPI app, async jobs, structured errors, honest limits."""
+import asyncio
+import json
+import logging
+import os
+import shutil
+import time
+import uuid
+from contextlib import asynccontextmanager
+from typing import Any, Dict, Optional
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from .config import settings
+from .errors import APIError, ErrorCode
+from .logging_setup import configure_logging
+from .ratelimit import TokenBucketLimiter
+from .render import still2motion
+from .render.probe import ffmpeg_bin, ffprobe_bin
+from .runner import Runner
+from .schemas import GenerateRequest, JobAccepted, JobView, Limits, ModelInfo, WarmupResult
+from .store import JobStore, iso
+from .validate import normalize_request, store_upload
+
+configure_logging(os.getenv("LOG_LEVEL", "INFO"))
+logger = logging.getLogger("api")
+STARTED_AT = time.time()
+
+TITLE = "Juba Animation API"
+DESCRIPTION = (
+    "Free, public, asynchronous animation API. Send a still image, get an MP4 back. "
+    "Tier 1 (still2motion) runs on CPU with no quota. Generative GPU tiers are documented in /v1/models."
+)
+
+
+def _data_dir() -> str:
+    path = settings.data_dir
+    try:
+        os.makedirs(os.path.join(path, "videos"), exist_ok=True)
+        os.makedirs(os.path.join(path, "uploads"), exist_ok=True)
+        test = os.path.join(path, ".write_test")
+        with open(test, "w") as fh:
+            fh.write("ok")
+        os.remove(test)
+        return path
+    except OSError:
+        fallback = os.path.join(os.getcwd(), "data")
+        os.makedirs(os.path.join(fallback, "videos"), exist_ok=True)
+        os.makedirs(os.path.join(fallback, "uploads"), exist_ok=True)
+        return fallback
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    data_dir = _data_dir()
+    app.state.data_dir = data_dir
+    app.state.store = JobStore(os.path.join(data_dir, "jobs.db"))
+    app.state.runner = Runner(settings, app.state.store)
+    app.state.limiter = TokenBucketLimiter(settings.rate_limit_per_hour, settings.rate_limit_burst)
+    app.state.selftest = _selftest(data_dir)
+    await app.state.runner.start()
+    cleanup = asyncio.create_task(_cleanup_loop(app))
+    logger.info("startup complete", extra={"status": app.state.selftest.get("ok")})
+    try:
+        yield
+    finally:
+        cleanup.cancel()
+        await app.state.runner.stop()
+
+
+def _selftest(data_dir: str) -> Dict[str, Any]:
+    """Render one tiny clip at startup so /ready reflects a working pipeline, not a guess."""
+    out = os.path.join(data_dir, "videos", "_selftest.mp4")
+    try:
+        import numpy as np
+        from PIL import Image
+
+        arr = np.zeros((256, 256, 3), dtype=np.uint8)
+        for y in range(256):
+            arr[y, :, 0] = 30 + y // 3
+            arr[y, :, 1] = 60 + y // 4
+            arr[y, :, 2] = 120
+        img = Image.fromarray(arr, "RGB")
+        import io
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        info = still2motion.render(
+            buf.getvalue(), out, duration_s=1.0, fps=12, width=128, height=128,
+            motion="push_in", seed=7, grain=0.0, particles=False,
+        )
+        os.remove(out)
+        return {"ok": True, "ms": info["render_ms"], "codec": info["codec"]}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+
+
+async def _cleanup_loop(app: FastAPI) -> None:
+    while True:
+        try:
+            await asyncio.sleep(120)
+            _cleanup(app)
+        except asyncio.CancelledError:
+            return
+        except Exception:  # noqa: BLE001
+            logger.exception("cleanup failed")
+
+
+def _cleanup(app: FastAPI) -> None:
+    store: JobStore = app.state.store
+    data_dir = app.state.data_dir
+    cutoff = time.time() - settings.job_ttl_s
+    videos = os.path.join(data_dir, "videos")
+    for name in os.listdir(videos):
+        path = os.path.join(videos, name)
+        try:
+            if os.path.getmtime(path) < cutoff:
+                os.remove(path)
+        except OSError:
+            continue
+    for name in os.listdir(os.path.join(data_dir, "uploads")):
+        path = os.path.join(data_dir, "uploads", name)
+        try:
+            if os.path.getmtime(path) < cutoff:
+                os.remove(path)
+        except OSError:
+            continue
+    store.prune(settings.job_row_ttl_s)
+
+
+app = FastAPI(
+    title=TITLE,
+    description=DESCRIPTION,
+    version=settings.version,
+    lifespan=lifespan,
+    docs_url="/docs",
+    redoc_url=None,
+)
+
+
+# ---------------------------------------------------------------- middleware
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    request_id = request.headers.get("x-request-id") or "req_" + uuid.uuid4().hex[:12]
+    request.state.request_id = request_id
+    started = time.time()
+    response = await call_next(request)
+    response.headers["X-Request-Id"] = request_id
+    if request.url.path.startswith("/v1"):
+        logger.info(
+            "request",
+            extra={
+                "request_id": request_id,
+                "path": request.url.path,
+                "method": request.method,
+                "status": response.status_code,
+                "duration_ms": int((time.time() - started) * 1000),
+                "client": _client_key(request),
+            },
+        )
+    return response
+
+
+def _client_key(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _error_response(request: Request, exc: APIError) -> JSONResponse:
+    body = {
+        "error": {
+            "code": exc.code,
+            "message": exc.message,
+            "request_id": getattr(request.state, "request_id", None),
+            "details": exc.details,
+        }
+    }
+    headers = {}
+    if exc.retry_after:
+        headers["Retry-After"] = str(exc.retry_after)
+    logger.warning(
+        "api_error",
+        extra={"request_id": getattr(request.state, "request_id", None), "error_code": exc.code, "status": exc.status},
+    )
+    return JSONResponse(status_code=exc.status, content=body, headers=headers)
+
+
+@app.exception_handler(APIError)
+async def api_error_handler(request: Request, exc: APIError):
+    return _error_response(request, exc)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_handler(request: Request, exc: RequestValidationError):
+    details = []
+    for item in exc.errors()[:10]:
+        details.append({"field": ".".join(str(p) for p in item.get("loc", [])[1:]), "message": item.get("msg")})
+    api_exc = APIError(ErrorCode.INVALID_INPUT, "request body failed validation", status=422, details={"errors": details})
+    return _error_response(request, api_exc)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_handler(request: Request, exc: StarletteHTTPException):
+    code = ErrorCode.NOT_FOUND if exc.status_code == 404 else ErrorCode.METHOD_NOT_ALLOWED
+    if exc.status_code not in (404, 405):
+        code = ErrorCode.INVALID_INPUT
+    api_exc = APIError(code, str(exc.detail), status=exc.status_code)
+    return _error_response(request, api_exc)
+
+
+@app.exception_handler(Exception)
+async def unhandled_handler(request: Request, exc: Exception):
+    logger.exception("unhandled", extra={"request_id": getattr(request.state, "request_id", None)})
+    api_exc = APIError(ErrorCode.INTERNAL, "internal error", status=500)
+    return _error_response(request, api_exc)
+
+
+# ---------------------------------------------------------------- helpers
+def _base_url(request: Request) -> str:
+    if settings.public_base_url:
+        return settings.public_base_url
+    return str(request.base_url).rstrip("/")
+
+
+def _job_view(job: Dict[str, Any], request: Request) -> Dict[str, Any]:
+    base = _base_url(request)
+    view = {
+        "job_id": job["id"],
+        "status": job["status"],
+        "tier": job["tier"],
+        "created_at": job["created_at"],
+        "updated_at": job["updated_at"],
+        "request_id": job["request_id"],
+        "params": {k: v for k, v in job["params"].items() if k != "source_ref"},
+        "result": None,
+        "error": job["error"],
+    }
+    if job["status"] == "succeeded" and job["result"]:
+        result = dict(job["result"])
+        result["video_url"] = f"{base}/v1/jobs/{job['id']}/video"
+        view["result"] = result
+    if job["status"] in ("queued", "running"):
+        view["poll_after_s"] = 2
+    return view
+
+
+# ---------------------------------------------------------------- endpoints
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+async def index():
+    return HTMLResponse(
+        f"""<!doctype html><html><head><meta charset="utf-8"><title>{TITLE}</title>
+<style>body{{font:16px/1.6 system-ui,sans-serif;max-width:760px;margin:48px auto;padding:0 20px;color:#111}}
+code,pre{{background:#f4f4f5;border-radius:6px}}pre{{padding:14px;overflow:auto}}a{{color:#0b62d6}}</style></head><body>
+<h1>{TITLE}</h1>
+<p>Free, asynchronous animation API. POST a still image, poll a job, download an MP4.</p>
+<pre>curl -X POST {settings.public_base_url or ''}/v1/generate \\
+  -H 'Content-Type: application/json' \\
+  -d '{{"image_url":"https://example.com/still.jpg","duration_s":5,"motion":"push_in"}}'</pre>
+<p><a href="/docs">Interactive docs</a> · <a href="/openapi.json">OpenAPI</a> ·
+<a href="/v1/models">Models</a> · <a href="/v1/limits">Limits</a> ·
+<a href="/health">Health</a> · <a href="/ready">Ready</a></p>
+<p>Version {settings.version}.</p></body></html>"""
+    )
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "version": settings.version, "uptime_s": int(time.time() - STARTED_AT)}
+
+
+@app.get("/ready")
+async def ready(request: Request):
+    problems = []
+    if not shutil.which("ffmpeg") and not os.path.exists(ffmpeg_bin()):
+        problems.append("ffmpeg missing")
+    if not shutil.which("ffprobe") and not os.path.exists(ffprobe_bin()):
+        problems.append("ffprobe missing")
+    try:
+        free_mb = shutil.disk_usage(request.app.state.data_dir).free // (1024 * 1024)
+    except OSError:
+        free_mb = 0
+    if free_mb < settings.disk_min_free_mb:
+        problems.append(f"disk free {free_mb}MB below {settings.disk_min_free_mb}MB")
+    selftest = request.app.state.selftest
+    if not selftest.get("ok"):
+        problems.append("renderer self-test failed")
+    payload = {
+        "status": "ready" if not problems else "degraded",
+        "checks": {
+            "ffmpeg": "ffmpeg missing" not in problems,
+            "ffprobe": "ffprobe missing" not in problems,
+            "disk_free_mb": free_mb,
+            "renderer_selftest_ms": selftest.get("ms"),
+        },
+        "problems": problems,
+        "version": settings.version,
+    }
+    return JSONResponse(status_code=200 if not problems else 503, content=payload)
+
+
+@app.post("/v1/generate", response_model=JobAccepted, status_code=202)
+async def generate(body: GenerateRequest, request: Request):
+    state = request.app.state
+    key = _client_key(request)
+    allowed, retry_after = state.limiter.allow(key)
+    if not allowed:
+        raise APIError(
+            ErrorCode.RATE_LIMITED,
+            f"rate limit is {settings.rate_limit_per_hour} requests/hour per client",
+            status=429,
+            details={"limit_per_hour": settings.rate_limit_per_hour, "burst": settings.rate_limit_burst},
+            retry_after=retry_after,
+        )
+
+    idem = request.headers.get("idempotency-key") or getattr(body, "idempotency_key", None)
+    if idem:
+        existing = state.store.find_by_idempotency(idem)
+        if existing:
+            view = _job_view(existing, request)
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "job_id": existing["id"],
+                    "status": existing["status"],
+                    "tier": existing["tier"],
+                    "created_at": existing["created_at"],
+                    "status_url": f"{_base_url(request)}/v1/jobs/{existing['id']}",
+                    "video_url": (view["result"] or {}).get("video_url"),
+                    "request_id": existing["request_id"],
+                },
+                headers={"X-Idempotent-Replay": "true"},
+            )
+
+    if state.runner.depth() >= settings.queue_capacity:
+        raise APIError(
+            ErrorCode.QUEUE_FULL,
+            "queue is full, retry shortly",
+            status=429,
+            details={"queue_capacity": settings.queue_capacity},
+            retry_after=5,
+        )
+
+    params, image = await asyncio.to_thread(normalize_request, body.model_dump(), settings)
+    job = state.store.create("still2motion", params, request.state.request_id, idem)
+    await asyncio.to_thread(store_upload, state.data_dir, job["id"], image)
+    await state.runner.submit(job["id"])
+
+    base = _base_url(request)
+    return JSONResponse(
+        status_code=202,
+        content={
+            "job_id": job["id"],
+            "status": "queued",
+            "tier": job["tier"],
+            "created_at": job["created_at"],
+            "status_url": f"{base}/v1/jobs/{job['id']}",
+            "video_url": None,
+            "request_id": request.state.request_id,
+        },
+        headers={"Location": f"{base}/v1/jobs/{job['id']}"},
+    )
+
+
+@app.get("/v1/jobs/{job_id}", response_model=JobView)
+async def get_job(job_id: str, request: Request):
+    job = request.app.state.store.get(job_id)
+    if not job:
+        raise APIError(ErrorCode.JOB_NOT_FOUND, f"no job {job_id}", status=404)
+    return _job_view(job, request)
+
+
+@app.get("/v1/jobs/{job_id}/video")
+async def get_video(job_id: str, request: Request):
+    job = request.app.state.store.get(job_id)
+    if not job:
+        raise APIError(ErrorCode.JOB_NOT_FOUND, f"no job {job_id}", status=404)
+    if job["status"] != "succeeded":
+        raise APIError(
+            ErrorCode.JOB_NOT_READY,
+            f"job is {job['status']}",
+            status=409,
+            details={"status": job["status"]},
+            retry_after=2,
+        )
+    path = os.path.join(request.app.state.data_dir, "videos", f"{job_id}.mp4")
+    if not os.path.exists(path):
+        raise APIError(ErrorCode.JOB_EXPIRED, "video expired; results are kept for a limited time", status=410)
+    return FileResponse(path, media_type="video/mp4", filename=f"{job_id}.mp4")
+
+
+@app.delete("/v1/jobs/{job_id}")
+async def cancel_job(job_id: str, request: Request):
+    store = request.app.state.store
+    job = store.get(job_id)
+    if not job:
+        raise APIError(ErrorCode.JOB_NOT_FOUND, f"no job {job_id}", status=404)
+    if job["status"] == "queued":
+        store.update(job_id, status="canceled", error={"code": ErrorCode.JOB_CANCELED, "message": "canceled by client"})
+        return {"job_id": job_id, "status": "canceled"}
+    if job["status"] == "running":
+        raise APIError(ErrorCode.JOB_NOT_READY, "a running render cannot be canceled", status=409, details={"status": "running"})
+    return {"job_id": job_id, "status": job["status"]}
+
+
+@app.get("/v1/models")
+async def models():
+    return {
+        "models": [
+            {
+                "id": "still2motion",
+                "kind": "deterministic-image-animation",
+                "available": True,
+                "notes": "Camera move, breathing, light drift, dust, grain. CPU only, no quota. Cannot invent new poses.",
+                "limits": {
+                    "duration_s": [settings.min_duration_s, settings.max_duration_s],
+                    "fps": [settings.min_fps, settings.max_fps],
+                    "max_width": settings.max_width,
+                    "max_height": settings.max_height,
+                    "motions": list(still2motion.MOTIONS),
+                },
+            },
+            {
+                "id": "still2motion_fast",
+                "kind": "deterministic-image-animation",
+                "available": True,
+                "notes": "Automatic fallback when the full-quality attempt fails: smaller frame, fewer effects.",
+                "limits": {"max_side": 640, "fps_max": 18},
+            },
+            {
+                "id": "wan22_gpu",
+                "kind": "generative-image-to-video",
+                "available": False,
+                "notes": "Real generative motion needs ZeroGPU. The account's free quota (~300 GPU-seconds/day) is reserved for the operator's production station, so the public API does not expose it.",
+                "limits": {"gpu_seconds_per_day": 0},
+            },
+        ],
+        "default": "still2motion",
+    }
+
+
+@app.get("/v1/limits")
+async def limits(request: Request):
+    state = request.app.state
+    return {
+        "service_version": settings.version,
+        "tier_cpu": {
+            "name": "still2motion",
+            "quota": "none (CPU, no GPU seconds)",
+            "duration_s": [settings.min_duration_s, settings.max_duration_s],
+            "fps": [settings.min_fps, settings.max_fps],
+            "resolution": {"min_side": settings.min_side, "max_width": settings.max_width, "max_height": settings.max_height},
+            "image_max_bytes": settings.max_image_bytes,
+            "typical_render_s": "2-15 for 5s at 720x1280",
+        },
+        "tier_gpu": {
+            "name": "wan22_gpu",
+            "available": False,
+            "why": "free ZeroGPU quota is ~300 GPU-seconds/day for the whole account (measured: 82-105s per 5s Wan clip)",
+            "reserved_for": "operator production station",
+        },
+        "rate_limit": {
+            "per_hour_per_client": settings.rate_limit_per_hour,
+            "burst": settings.rate_limit_burst,
+            "key": "client IP (X-Forwarded-For aware)",
+        },
+        "queue": {"capacity": settings.queue_capacity, "depth": state.runner.depth()},
+        "retention": {"video_ttl_s": settings.job_ttl_s, "job_row_ttl_s": settings.job_row_ttl_s},
+        "notes": [
+            "Results are deleted after the retention window; download promptly.",
+            "Same seed + same image + same params gives the same clip.",
+            "Generative motion is not offered on the public deployment; see /v1/models.",
+        ],
+    }
+
+
+@app.post("/v1/warmup", response_model=WarmupResult)
+async def warmup(request: Request):
+    started = time.time()
+    data_dir = request.app.state.data_dir
+    out = os.path.join(data_dir, "videos", "_warmup.mp4")
+    try:
+        import io
+
+        import numpy as np
+        from PIL import Image
+
+        arr = np.zeros((320, 320, 3), dtype=np.uint8)
+        arr[..., 1] = 90
+        arr[..., 2] = 140
+        buf = io.BytesIO()
+        Image.fromarray(arr, "RGB").save(buf, format="PNG")
+        still2motion.render(
+            buf.getvalue(), out, duration_s=1.0, fps=12, width=160, height=160,
+            motion="push_in", seed=1, grain=0.0, particles=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise APIError(ErrorCode.RENDER_FAILED, f"warmup failed: {type(exc).__name__}", status=500)
+    finally:
+        if os.path.exists(out):
+            os.remove(out)
+    return {"ok": True, "warmup_ms": int((time.time() - started) * 1000), "version": settings.version}

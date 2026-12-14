@@ -1,0 +1,67 @@
+"""Runtime configuration. Everything comes from environment variables; no secrets in code."""
+import os
+from dataclasses import dataclass, field
+
+
+def _bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+def _float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+@dataclass(frozen=True)
+class Settings:
+    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.1.0"))
+    data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "/data"))
+
+    # generation limits
+    min_duration_s: float = field(default_factory=lambda: _float("MIN_DURATION_S", 1.0))
+    max_duration_s: float = field(default_factory=lambda: _float("MAX_DURATION_S", 8.0))
+    min_side: int = field(default_factory=lambda: _int("MIN_SIDE", 128))
+    max_width: int = field(default_factory=lambda: _int("MAX_WIDTH", 1280))
+    max_height: int = field(default_factory=lambda: _int("MAX_HEIGHT", 1280))
+    min_fps: int = field(default_factory=lambda: _int("MIN_FPS", 12))
+    max_fps: int = field(default_factory=lambda: _int("MAX_FPS", 30))
+    default_fps: int = field(default_factory=lambda: _int("DEFAULT_FPS", 24))
+    max_image_bytes: int = field(default_factory=lambda: _int("MAX_IMAGE_BYTES", 12 * 1024 * 1024))
+    max_prompt_chars: int = field(default_factory=lambda: _int("MAX_PROMPT_CHARS", 2000))
+
+    # queue / workers
+    queue_capacity: int = field(default_factory=lambda: _int("QUEUE_CAPACITY", 20))
+    worker_concurrency: int = field(default_factory=lambda: _int("WORKER_CONCURRENCY", 1))
+    render_timeout_s: int = field(default_factory=lambda: _int("RENDER_TIMEOUT_S", 240))
+
+    # rate limiting
+    rate_limit_per_hour: int = field(default_factory=lambda: _int("RATE_LIMIT_PER_HOUR", 30))
+    rate_limit_burst: int = field(default_factory=lambda: _int("RATE_LIMIT_BURST", 5))
+
+    # retention
+    job_ttl_s: int = field(default_factory=lambda: _int("JOB_TTL_S", 3600))
+    job_row_ttl_s: int = field(default_factory=lambda: _int("JOB_ROW_TTL_S", 86400))
+    disk_min_free_mb: int = field(default_factory=lambda: _int("DISK_MIN_FREE_MB", 200))
+
+    # optional GPU tier (off by default: it spends the account's shared free GPU quota)
+    enable_gpu_tier: bool = field(default_factory=lambda: _bool("ENABLE_GPU_TIER", False))
+    gpu_daily_seconds: int = field(default_factory=lambda: _int("GPU_DAILY_SECONDS", 0))
+    gpu_space: str = field(default_factory=lambda: os.getenv("GPU_SPACE", ""))
+    hf_token: str = field(default_factory=lambda: os.getenv("HF_TOKEN", ""))
+
+    public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL", "").rstrip("/"))
+
+
+settings = Settings()

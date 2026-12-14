@@ -1,0 +1,222 @@
+import base64
+import time
+
+import pytest
+
+from conftest import make_png, wait_for_job
+
+FAST = {"duration_s": 1, "fps": 12, "width": 128, "height": 128, "motion": "push_in", "seed": 3}
+
+
+def test_health(client):
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ok"
+
+
+def test_ready(client):
+    resp = client.get("/ready")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "ready"
+    assert body["checks"]["ffmpeg"] is True
+
+
+def test_index_is_html(client):
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers["content-type"]
+
+
+def test_openapi_contract(client):
+    spec = client.get("/openapi.json").json()
+    paths = spec["paths"]
+    for path in ("/health", "/ready", "/v1/generate", "/v1/jobs/{job_id}", "/v1/jobs/{job_id}/video", "/v1/models", "/v1/limits", "/v1/warmup"):
+        assert path in paths, path
+    assert spec["info"]["version"]
+
+
+def test_generate_end_to_end(client, png_b64):
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    job_id = body["job_id"]
+    assert body["status"] == "queued"
+    assert body["status_url"].endswith(f"/v1/jobs/{job_id}")
+    assert resp.headers["location"].endswith(f"/v1/jobs/{job_id}")
+
+    job = wait_for_job(client, job_id)
+    assert job["status"] == "succeeded", job
+    result = job["result"]
+    assert result["codec"] == "h264"
+    assert result["width"] == 128 and result["height"] == 128
+    assert result["duration_s"] >= 0.9
+    assert len(result["sha256"]) == 64
+
+    video = client.get(f"/v1/jobs/{job_id}/video")
+    assert video.status_code == 200
+    assert video.headers["content-type"] == "video/mp4"
+    assert video.content[4:8] == b"ftyp"
+    assert len(video.content) > 1000
+
+
+def test_deterministic_seed(client, png_b64):
+    ids = []
+    for _ in range(2):
+        resp = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+        assert resp.status_code == 202
+        job = wait_for_job(client, resp.json()["job_id"])
+        assert job["status"] == "succeeded"
+        ids.append(job["result"]["sha256"])
+    assert ids[0] == ids[1]
+
+
+def test_video_not_ready_is_409(client, png_b64):
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+    job_id = resp.json()["job_id"]
+    early = client.get(f"/v1/jobs/{job_id}/video")
+    if early.status_code == 200:
+        pytest.skip("render finished before the check")
+    assert early.status_code == 409
+    assert early.json()["error"]["code"] == "JOB_NOT_READY"
+
+
+def test_unknown_job_is_json_404(client):
+    resp = client.get("/v1/jobs/job_doesnotexist")
+    assert resp.status_code == 404
+    assert resp.headers["content-type"].startswith("application/json")
+    assert resp.json()["error"]["code"] == "JOB_NOT_FOUND"
+    assert resp.json()["error"]["request_id"]
+
+
+def test_unknown_path_is_json_404(client):
+    resp = client.get("/v1/nope")
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "NOT_FOUND"
+
+
+@pytest.mark.parametrize(
+    "payload,code",
+    [
+        ({}, "IMAGE_REQUIRED"),
+        ({"image_base64": "AAAA", "image_url": "https://example.com/a.png"}, "IMAGE_REQUIRED"),
+        ({"image_base64": "AAAA", "duration_s": 99}, "INVALID_INPUT"),
+        ({"image_base64": "AAAA", "fps": 60}, "INVALID_INPUT"),
+        ({"image_base64": "AAAA", "width": 127}, "INVALID_INPUT"),
+        ({"image_base64": "AAAA", "motion": "spin"}, "INVALID_INPUT"),
+        ({"image_base64": "AAAA", "tier": "gpu", "duration_s": 1, "fps": 12, "width": 128, "height": 128}, "GPU_TIER_DISABLED"),
+    ],
+)
+def test_validation_errors(client, payload, code):
+    resp = client.post("/v1/generate", json=payload)
+    assert resp.status_code in (422, 503), resp.text
+    assert resp.json()["error"]["code"] == code
+
+
+def test_ssrf_guard(client):
+    resp = client.post("/v1/generate", json={"image_url": "http://127.0.0.1:8000/x.png", **FAST})
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "INVALID_INPUT"
+
+
+def test_image_too_large(client):
+    big = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * (4 * 1024 * 1024)).decode()
+    resp = client.post("/v1/generate", json={"image_base64": big, **FAST})
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "IMAGE_TOO_LARGE"
+
+
+def test_idempotency_key(client, png_b64):
+    headers = {"Idempotency-Key": "test-idem-1"}
+    first = client.post("/v1/generate", json={"image_base64": png_b64, **FAST}, headers=headers)
+    second = client.post("/v1/generate", json={"image_base64": png_b64, **FAST}, headers=headers)
+    assert first.status_code == 202
+    assert second.status_code == 200
+    assert first.json()["job_id"] == second.json()["job_id"]
+    assert second.headers.get("x-idempotent-replay") == "true"
+
+
+def test_rate_limit(client, png_b64):
+    from app.ratelimit import TokenBucketLimiter
+
+    original = client.app.state.limiter
+    client.app.state.limiter = TokenBucketLimiter(per_hour=1, burst=1)
+    try:
+        first = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+        assert first.status_code == 202
+        second = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+        assert second.status_code == 429
+        assert second.json()["error"]["code"] == "RATE_LIMITED"
+        assert int(second.headers["retry-after"]) >= 1
+    finally:
+        client.app.state.limiter = original
+
+
+def test_queue_full(client, png_b64):
+    import app.config as config_module
+
+    original = config_module.settings.queue_capacity
+    object.__setattr__(config_module.settings, "queue_capacity", 0)
+    try:
+        resp = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+        assert resp.status_code == 429
+        assert resp.json()["error"]["code"] == "QUEUE_FULL"
+    finally:
+        object.__setattr__(config_module.settings, "queue_capacity", original)
+
+
+def test_cancel_queued_job(client, png_b64):
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+    job_id = resp.json()["job_id"]
+    cancel = client.delete(f"/v1/jobs/{job_id}")
+    assert cancel.status_code in (200, 409)
+    if cancel.status_code == 200:
+        assert cancel.json()["status"] == "canceled"
+
+
+def test_fallback_chain(client, png_b64, monkeypatch):
+    from app.render import still2motion
+
+    real = still2motion.render
+    failed_paths = set()
+
+    def flaky(image_bytes, out_path, **kwargs):
+        if out_path not in failed_paths:
+            failed_paths.add(out_path)
+            raise RuntimeError("injected failure")
+        return real(image_bytes, out_path, **kwargs)
+
+    monkeypatch.setattr(still2motion, "render", flaky)
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+    job = wait_for_job(client, resp.json()["job_id"])
+    assert job["status"] == "succeeded"
+    assert job["result"]["degraded"] is True
+    assert job["result"]["attempts"] == 2
+
+
+def test_render_failure_is_structured(client, png_b64, monkeypatch):
+    from app.render import still2motion
+
+    monkeypatch.setattr(still2motion, "render", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+    job = wait_for_job(client, resp.json()["job_id"])
+    assert job["status"] == "failed"
+    assert job["error"]["code"] == "RENDER_FAILED"
+    assert job["job_id"] == resp.json()["job_id"]
+
+
+def test_models_and_limits(client):
+    models = client.get("/v1/models").json()
+    ids = [m["id"] for m in models["models"]]
+    assert "still2motion" in ids and "wan22_gpu" in ids
+    limits = client.get("/v1/limits").json()
+    assert limits["tier_gpu"]["available"] is False
+    assert limits["rate_limit"]["per_hour_per_client"] > 0
+    assert limits["queue"]["capacity"] >= 0
+
+
+def test_warmup(client):
+    resp = client.post("/v1/warmup")
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True
+    assert resp.json()["warmup_ms"] >= 0

@@ -1,0 +1,66 @@
+# Recipe: real generative i2v clip for Kemet plates (FLUX 3.1 Video, free credits)
+
+Written 2026-12-14 by the animation-API agent. This is the only route that produced a real generative
+clip today at zero cost. Follow it exactly; every clip costs 30 credits.
+
+## Why this route
+
+- Hugging Face ZeroGPU is refused for this account: `You have exceeded your ZeroGPU runs limit`
+  (measured 07:10 and 12:12 EET on 2026-12-14). The official `Wan-AI/Wan2.1` Space is `RUNTIME_ERROR`.
+- Hosting our own GPU is paid (HF refuses Docker/Gradio Spaces on a free account with 402).
+- FLUX Studio on the channel account has free credits: 2,121 left of 2,500 → **~70 clips**.
+
+## The flow (browser, flux.bfl.ai)
+
+1. `https://flux.bfl.ai/studio/create?model=flux-3.1-video` (signed in as the channel account).
+2. **Attach** → **Uploads** tab → pick the plate already in the library (plates uploaded by the
+   station are there, e.g. `@1-ep15-s04-sitdown-1080x`). A new plate must be uploaded once through
+   the same Attach dialog.
+3. Settings: **Model = FLUX 3.1 Video**, **Mode = Quality**, **Length = 5s**, **Shape = 9:16**,
+   **Size = 720p**, **1 video**.
+4. Prompt (see below), then **Create**. Ready in under 45 s. Cost: **30 credits**.
+5. **Share link** → *Copy link* → open the share page and take the **signed `raw.mp4` URL** from the
+   HTML (it carries `?sv=…&se=…&sig=…`; the unsigned URL returns `PublicAccessNotPermitted`).
+   The signature expires in ~15 minutes.
+6. Download with curl, then post-process.
+
+## Prompt that worked (clip 1, workers at the temple gate)
+
+```
+The seated worker in the foreground slowly lifts his head and looks toward the temple gate, blinks
+twice, jaw shifts as if about to speak; the older man behind him blinks and turns his head slightly;
+dust drifts through the sunset light; slow subtle camera push in; photorealistic cinematic
+```
+
+Result: identity held for the whole clip, head turned from three-quarter to profile, background stable.
+**Defect:** between ~2 s and ~3 s the forearm jumped from resting on the knee to folded on the chest.
+
+## Prompt for a face-only clip (clip 2, not run yet)
+
+```
+Slow head turn to profile and back, light chest breathing only, slow quiet camera push-in.
+No arm movement, hands stay still. No shoulder movement, no body movement, no walking.
+Keep every face feature, headwrap, beard and clothing exactly identical to the reference image.
+Cinematic photorealistic lighting.
+```
+
+Rationale: the defect in clip 1 came from the model animating the arm. Naming the arms and shoulders
+explicitly is the only lever we have; there is no negative-prompt field in Studio.
+
+## Post-processing (do this before it enters an episode)
+
+| Need | Command |
+|---|---|
+| 704×1280 → 1080×1920 | `ffmpeg -i in.mp4 -vf scale=1080:1920:flags=lanczos -c:v libx264 -crf 18 -preset slow out.mp4` |
+| 24 → 30 fps | `ffmpeg -i in.mp4 -r 30 -c:v libx264 -crf 18 out.mp4` (or `minterpolate` if it looks steppy) |
+| drop the AAC track | add `-an` to either command |
+
+FLUX 3.1 Video returns an audio track; Kemet clips do not use it.
+
+## Cost log
+
+| Clip | Plate | Credits | Result |
+|---|---|---|---|
+| 1 | `@1-ep15-s04-sitdown-1080x` | 30 | 5.04 s, 704×1280, 24 fps, 121 frames, 3.41 MB, AAC audio; identity held; arm jump at ~2–3 s |
+
+Balance after clip 1: **2,121 credits**.

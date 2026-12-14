@@ -435,7 +435,7 @@ async def models():
                 "id": "generative_space",
                 "kind": "generative-image-to-video",
                 "available": bool(settings.generative_enabled) and not generative.quota_blocked(),
-                "notes": "Calls a public Hugging Face Space (someone else's GPU). Queue time and completion are not guaranteed. Off by default while we measure whether a call spends the account's own ZeroGPU quota (the quota is charged per token, and the account's ~300 GPU-seconds/day belong to the Kemet station).",
+                "notes": "Calls a public Hugging Face Space (someone else's GPU). Queue time and completion are not guaranteed, and the account's free ZeroGPU allowance is small and shared with the operator's production station. When the quota is gone the API records it and serves the deterministic tier instead, marking the job degraded.",
                 "limits": {"timeout_s": settings.generative_timeout_s, "queue": "unknown, set by the Space"},
             },
         ],
@@ -475,7 +475,7 @@ async def limits(request: Request):
         "notes": [
             "Results are deleted after the retention window; download promptly.",
             "Same seed + same image + same params gives the same clip.",
-            "Generative motion (public Space) is opt-in via tier=generative when enabled; queue time and duration are not guaranteed.",
+            "Generative motion (public Space) is on by default, but its queue time and duration are not guaranteed and it depends on a small shared free GPU quota; a degraded job says so in result.generative_fallback.",
         ],
     }
 

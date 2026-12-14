@@ -70,9 +70,10 @@ contract and needs a redesign. Hugging Face static Spaces can still host the doc
 |---|---|
 | Anonymous call to a public ZeroGPU Space (`Upsampler/wan-2-2-14b-image-to-video`) | refused: `AppError: You have exceeded your ZeroGPU runs limit. Authenticate with a Hugging Face token for more quota - https://huggingface.co/settings/tokens` |
 | `AST-1320/Wan-2.2-14B-Image-to-Video-Lightning` (fast, non-streaming) | endpoint answers in ~1 s but returns UI updates (`{'__type__': 'update'}, ..., 0`), not a video file path: not usable as an API |
-| Call with the account token | not run to completion on purpose: the quota is charged per token, so it would spend the Kemet station's ~300 GPU-seconds/day |
+| Call with the account token | **not run at all**, on purpose: the quota is charged per token, so it would spend the Kemet station's ~300 GPU-seconds/day |
+| CPU-basic Space `waloneai/SDXT-Image-To-Video` (not on ZeroGPU, no token), two attempts with `duration=2`, `fps=6` | no result within ~3.5 minutes total; killed both times |
 
-Decision: the public deployment stays 2.5D. `GENERATIVE_ENABLED=false` by default; the code path exists
+Decision (2026-12-14, after the CPU-basic test): **generative is closed.** The public deployment stays 2.5D. `GENERATIVE_ENABLED=false` by default; the code path exists
 (`app/render/generative.py`, runtime endpoint discovery, primary + backup Space, timeouts) and falls back
 to the deterministic renderer on any failure. Two tests cover both branches with a mocked Space.
 

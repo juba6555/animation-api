@@ -69,6 +69,8 @@ free public endpoint:
   subscription"), and ZeroGPU is a PRO feature.
 - Calling someone else's public ZeroGPU Space without a token is refused: "You have exceeded your
   ZeroGPU runs limit. Authenticate with a Hugging Face token for more quota."
+- The non-ZeroGPU alternative (SVD on cpu-basic) does not answer in usable time: two attempts on
+  `waloneai/SDXT-Image-To-Video` with `duration=2, fps=6` returned nothing within ~3.5 minutes.
 - Calling it with this account's token spends the account's own ZeroGPU quota (~300 GPU-seconds per
   day, measured), which is the budget the operator's production station runs on. The quota is charged
   per token, not per Space.

@@ -220,3 +220,45 @@ def test_warmup(client):
     assert resp.status_code == 200
     assert resp.json()["ok"] is True
     assert resp.json()["warmup_ms"] >= 0
+
+
+def test_generative_success_path(client, png_b64, monkeypatch, tmp_path):
+    """When the generative backend returns a video, the job reports tier=generative."""
+    import io
+    import shutil
+
+    from PIL import Image
+
+    from app.render import generative, still2motion
+
+    buf = io.BytesIO()
+    Image.new("RGB", (128, 128), (30, 60, 120)).save(buf, format="PNG")
+    sample = str(tmp_path / "gen.mp4")
+    still2motion.render(buf.getvalue(), sample, 1.0, 12, 128, 128, seed=2, grain=0, particles=False)
+
+    def fake_generate(image_path, out_path, duration_s, fps, prompt, timeout_s=300):
+        shutil.copyfile(sample, out_path)
+        return {"tier": "generative", "space": "fake/space", "endpoint": "/generate_video", "elapsed_ms": 1, "degraded": False, "attempts": 1}
+
+    monkeypatch.setenv("GENERATIVE_ENABLED", "true")
+    monkeypatch.setattr(generative, "generate", fake_generate)
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "generative", **FAST})
+    job = wait_for_job(client, resp.json()["job_id"])
+    assert job["status"] == "succeeded", job
+    assert job["result"]["tier"] == "generative"
+    assert job["result"]["space"] == "fake/space"
+
+
+def test_generative_failure_falls_back(client, png_b64, monkeypatch):
+    """A failing Space must not fail the request: the deterministic renderer takes over."""
+    from app.render import generative
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("space down")
+
+    monkeypatch.setenv("GENERATIVE_ENABLED", "true")
+    monkeypatch.setattr(generative, "generate", boom)
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "generative", **FAST})
+    job = wait_for_job(client, resp.json()["job_id"])
+    assert job["status"] == "succeeded", job
+    assert job["result"]["tier"] == "still2motion"

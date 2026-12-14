@@ -60,11 +60,22 @@ camera push-in / pull-out / pan / handheld, breathing, light drift, dust motes, 
 H.264 MP4 at the requested size. It is deterministic: same image + same params + same seed gives
 the same file.
 
-It is **not** generative motion. It cannot invent a new pose, a new expression or a new character
-angle. Real generative image-to-video needs a GPU; the free ZeroGPU quota on this account is about
-300 GPU-seconds per day (~3 five-second Wan clips) and it is reserved for the operator's production
-station, so the public API does not spend it. `/v1/models` and `/v1/limits` say this in machine-readable
-form; `tier=gpu` returns `503 GPU_TIER_DISABLED` with the reason.
+**The public API is 2.5D, not generative.** It cannot invent a new pose, a new expression or a new
+character angle. Generative image-to-video needs a GPU, and every route we measured is closed to a
+free public endpoint:
+
+- Hosting it ourselves needs a GPU. Hugging Face refuses to host a Docker or Gradio Space on a free
+  account (`402 Payment Required`: "hosting Gradio and Docker Spaces on free cpu-basic requires a PRO
+  subscription"), and ZeroGPU is a PRO feature.
+- Calling someone else's public ZeroGPU Space without a token is refused: "You have exceeded your
+  ZeroGPU runs limit. Authenticate with a Hugging Face token for more quota."
+- Calling it with this account's token spends the account's own ZeroGPU quota (~300 GPU-seconds per
+  day, measured), which is the budget the operator's production station runs on. The quota is charged
+  per token, not per Space.
+
+So `tier=generative` exists in the contract but is off by default: it is an operator-only switch
+(`GENERATIVE_ENABLED=true`) and, when on, still falls back to the deterministic renderer if the Space
+fails. `/v1/models` and `/v1/limits` say all of this in machine-readable form.
 
 ## Limits (real numbers)
 

@@ -64,14 +64,28 @@ contract and needs a redesign. Hugging Face static Spaces can still host the doc
 - GitHub classic PAT `animation-api deploy` (scopes: repo, workflow), created 2026-12-14, used to push this repo.
 - Render: account via GitHub OAuth; API key creation was in progress when the session ended.
 
+## Generative backend measurements (2026-12-14)
+
+| Case | Result |
+|---|---|
+| Anonymous call to a public ZeroGPU Space (`Upsampler/wan-2-2-14b-image-to-video`) | refused: `AppError: You have exceeded your ZeroGPU runs limit. Authenticate with a Hugging Face token for more quota - https://huggingface.co/settings/tokens` |
+| `AST-1320/Wan-2.2-14B-Image-to-Video-Lightning` (fast, non-streaming) | endpoint answers in ~1 s but returns UI updates (`{'__type__': 'update'}, ..., 0`), not a video file path: not usable as an API |
+| Call with the account token | not run to completion on purpose: the quota is charged per token, so it would spend the Kemet station's ~300 GPU-seconds/day |
+
+Decision: the public deployment stays 2.5D. `GENERATIVE_ENABLED=false` by default; the code path exists
+(`app/render/generative.py`, runtime endpoint discovery, primary + backup Space, timeouts) and falls back
+to the deterministic renderer on any failure. Two tests cover both branches with a mocked Space.
+
 ## Next step
 
-1. Create the Render web service from this repo: New → Web Service → repo `juba6555/animation-api` →
-   Runtime Docker → Plan Free → Health check path `/health` → env `DATA_DIR=/tmp/data` (ephemeral),
-   `PUBLIC_BASE_URL` left unset so the app derives it from the request.
-2. Wait for the build, then run `python scripts/smoke_test.py https://<service>.onrender.com` and keep the output.
-3. Only after a real MP4 comes back: report the link to main.
-4. Then: commit the docs, the CI workflow, and the monitoring cron.
+1. Set the GitHub repo variable `API_BASE=https://animation-api-07sq.onrender.com` so the scheduled
+   uptime probe in `.github/workflows/ci.yml` runs against the live service.
+2. Confirm CI is green on the pushed commit; if the workflow does not trigger, check the PAT's
+   `workflow` scope (it has it) and the Actions tab.
+3. Try at most two candidate Spaces that return a video file and are not on ZeroGPU (main is sending
+   the exploration catalog). If both fail or spend our quota: generative stays operator-only and the
+   docs already say so.
+4. Optional: a keep-warm ping during working hours so the free instance does not cold-start.
 
 ## Decisions log
 

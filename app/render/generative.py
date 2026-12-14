@@ -33,19 +33,35 @@ def _hf_token() -> Optional[str]:
     return token or None
 
 
+def _client(ClientCls, space: str, token: Optional[str]):
+    """gradio_client renamed the token kwarg between majors; support both."""
+    try:
+        return ClientCls(space, token=token, verbose=False)
+    except TypeError:
+        return ClientCls(space, hf_token=token, verbose=False)
+
+
 def _pick_endpoint(api_info: Any) -> Optional[Tuple[str, List[str], List[str]]]:
     """Return (api_name, image_params, all_params) for the first endpoint with an image input."""
-    named = getattr(api_info, "named_endpoints", {}) or {}
+    named = api_info.get("named_endpoints", {}) if isinstance(api_info, dict) else getattr(api_info, "named_endpoints", {})
+    named = named or {}
     for api_name, info in named.items():
-        params = getattr(info, "parameters", []) or []
+        params = info.get("parameters", []) if isinstance(info, dict) else getattr(info, "parameters", [])
+        params = params or []
         image_params = []
         for index, param in enumerate(params):
-            component = (getattr(param, "component", "") or "").lower()
-            label = (getattr(param, "parameter_name", "") or getattr(param, "label", "") or "").lower()
+            if isinstance(param, dict):
+                component = str(param.get("component", "") or "").lower()
+                label = str(param.get("parameter_name") or param.get("label") or "").lower()
+                name = param.get("parameter_name") or str(index)
+            else:
+                component = str(getattr(param, "component", "") or "").lower()
+                label = str(getattr(param, "parameter_name", "") or getattr(param, "label", "") or "").lower()
+                name = getattr(param, "parameter_name", None) or str(index)
             if "image" in component or "image" in label:
-                image_params.append(param.parameter_name or str(index))
+                image_params.append(name)
         if image_params:
-            return api_name, image_params, [p.parameter_name or str(i) for i, p in enumerate(params)]
+            return api_name, image_params, [p.get("parameter_name") if isinstance(p, dict) else getattr(p, "parameter_name", str(i)) for i, p in enumerate(params)]
     return None
 
 
@@ -72,17 +88,21 @@ def generate(
             errors.append("deadline reached before trying " + space)
             break
         try:
-            client = Client(space, hf_token=token, verbose=False)
+            client = _client(Client, space, token)
             picked = _pick_endpoint(client.view_api(return_format="dict", print_info=False))
             if not picked:
                 errors.append(f"{space}: no image endpoint")
                 continue
-            api_name, image_params, _ = picked
+            api_name, image_params, all_params = picked
             kwargs: Dict[str, Any] = {}
             for name in image_params:
                 kwargs[name] = handle_file(image_path)
-            if prompt:
-                kwargs.setdefault("prompt", prompt)
+            if "prompt" in all_params:
+                kwargs["prompt"] = prompt or "subtle cinematic motion, keep the character consistent"
+            if "duration_seconds" in all_params:
+                kwargs["duration_seconds"] = max(1, int(round(duration_s)))
+            if "steps" in all_params:
+                kwargs["steps"] = 8
             result = client.predict(api_name=api_name, **kwargs)
             path = _extract_video_path(result)
             if not path or not os.path.exists(path):

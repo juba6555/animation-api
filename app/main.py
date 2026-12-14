@@ -432,11 +432,11 @@ async def models():
                 "limits": {"max_side": 640, "fps_max": 18},
             },
             {
-                "id": "wan22_gpu",
+                "id": "generative_space",
                 "kind": "generative-image-to-video",
-                "available": False,
-                "notes": "Real generative motion needs ZeroGPU. The account's free quota (~300 GPU-seconds/day) is reserved for the operator's production station, so the public API does not expose it.",
-                "limits": {"gpu_seconds_per_day": 0},
+                "available": bool(settings.generative_enabled),
+                "notes": "Calls a public Hugging Face Space (someone else's GPU). Queue time and completion are not guaranteed. Off by default while we measure whether a call spends the account's own ZeroGPU quota (the quota is charged per token, and the account's ~300 GPU-seconds/day belong to the Kemet station).",
+                "limits": {"timeout_s": settings.generative_timeout_s, "queue": "unknown, set by the Space"},
             },
         ],
         "default": "still2motion",
@@ -457,11 +457,12 @@ async def limits(request: Request):
             "image_max_bytes": settings.max_image_bytes,
             "typical_render_s": "2-15 for 5s at 720x1280",
         },
-        "tier_gpu": {
-            "name": "wan22_gpu",
-            "available": False,
-            "why": "free ZeroGPU quota is ~300 GPU-seconds/day for the whole account (measured: 82-105s per 5s Wan clip)",
-            "reserved_for": "operator production station",
+        "tier_generative": {
+            "name": "generative_space",
+            "available": bool(settings.generative_enabled),
+            "how": "queues a job on a public Hugging Face Space; the GPU is the Space owner's",
+            "guarantees": "none: queue length, cold starts and endpoint changes are outside our control",
+            "why_off_by_default": "ZeroGPU quota is charged per token, not per Space: a call made with this account's token spends the same ~300 GPU-seconds/day that the Kemet station needs",
         },
         "rate_limit": {
             "per_hour_per_client": settings.rate_limit_per_hour,
@@ -473,7 +474,7 @@ async def limits(request: Request):
         "notes": [
             "Results are deleted after the retention window; download promptly.",
             "Same seed + same image + same params gives the same clip.",
-            "Generative motion is not offered on the public deployment; see /v1/models.",
+            "Generative motion (public Space) is opt-in via tier=generative when enabled; queue time and duration are not guaranteed.",
         ],
     }
 

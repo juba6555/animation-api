@@ -5,3 +5,4 @@ httpx==0.29.0
 pillow==12.3.0
 numpy==2.2.6
 python-multipart==0.0.32
+gradio_client==2.7.2

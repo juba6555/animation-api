@@ -7,7 +7,8 @@ from typing import Any, Dict, Optional
 
 from .config import Settings
 from .errors import ErrorCode
-from .render import still2motion
+from .render import generative, still2motion
+from .render.probe import probe_video
 from .store import JobStore
 
 logger = logging.getLogger("runner")
@@ -109,6 +110,31 @@ class Runner:
         ]
 
         last_error: Optional[Dict[str, Any]] = None
+
+        # 1) generative backend (public Space) when the caller wants it and it is enabled
+        if generative.enabled() and params.get("tier") in (None, "auto", "generative"):
+            try:
+                info = generative.generate(
+                    upload,
+                    out_path,
+                    params["duration_s"],
+                    params["fps"],
+                    params.get("prompt"),
+                    timeout_s=self.settings.generative_timeout_s,
+                )
+                probed = probe_video(out_path)
+                info.update(probed)
+                info["elapsed_ms"] = int((time.time() - started) * 1000)
+                info.pop("path", None)
+                self.store.update(job_id, status="succeeded", result=info)
+                return
+            except Exception as exc:  # noqa: BLE001 - fall through to the deterministic renderer
+                last_error = {
+                    "code": ErrorCode.GENERATIVE_FAILED,
+                    "message": f"generative backend failed: {str(exc)[:300]}",
+                }
+
+        # 2) deterministic CPU renderer, with one lighter retry
         for index, attempt in enumerate(attempts):
             try:
                 info = still2motion.render(

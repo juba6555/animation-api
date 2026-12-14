@@ -61,6 +61,11 @@ class Settings:
     gpu_space: str = field(default_factory=lambda: os.getenv("GPU_SPACE", ""))
     hf_token: str = field(default_factory=lambda: os.getenv("HF_TOKEN", ""))
 
+    # generative backend: public Hugging Face Spaces (their hardware, not ours)
+    generative_enabled: bool = field(default_factory=lambda: _bool("GENERATIVE_ENABLED", False))
+    generative_timeout_s: int = field(default_factory=lambda: _int("GENERATIVE_TIMEOUT_S", 300))
+    generative_spaces: str = field(default_factory=lambda: os.getenv("GENERATIVE_SPACES", ""))
+
     public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL", "").rstrip("/"))
 
 

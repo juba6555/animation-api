@@ -137,8 +137,8 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
             raise _fail(ErrorCode.INVALID_INPUT, f"prompt longer than {settings.max_prompt_chars} characters", "prompt")
 
     tier = str(body.get("tier", "auto")).lower()
-    if tier not in ("auto", "still2motion", "gpu"):
-        raise _fail(ErrorCode.INVALID_INPUT, "tier must be auto, still2motion or gpu", "tier")
+    if tier not in ("auto", "still2motion", "generative", "gpu"):
+        raise _fail(ErrorCode.INVALID_INPUT, "tier must be auto, generative, still2motion or gpu", "tier")
     if tier == "gpu":
         raise APIError(
             ErrorCode.GPU_TIER_DISABLED,
@@ -167,6 +167,7 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
         "motion": motion,
         "seed": seed,
         "prompt": prompt,
+        "tier": tier,
         "source": "url" if image_url else "base64",
         "source_ref": (image_url or "")[:300],
     }

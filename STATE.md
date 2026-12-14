@@ -156,6 +156,14 @@ The public API must produce a real generative clip from a face plate with no hum
 Current gap: the API serves 2.5D itself; the generative path is either a public Space gated by the
 account's ZeroGPU quota or a manual FLUX Studio session. First move: try a BFL API key (see ROADMAP).
 
+## Not our Space (2026-12-14 16:39 EET)
+
+`huggingface.co/spaces/juba65555/pixar-video-tool` is **not this project**. Facts from the Hub API:
+static SDK, 4 files (README, index.html, style.css, .gitattributes), created 2026-12-14T14:33Z, no API,
+no hardware. This project's only Space attempt returned `402 Payment Required` at 02:32Z the same day,
+and the deployment lives on Render. The Space's README points at `github.com/juba65555/pixar-video-tool`,
+which returns 404; this account has exactly one repository, `juba6555/animation-api`.
+
 ## Next step
 
 Nothing is open for v0.1.0. Optional follow-ups:

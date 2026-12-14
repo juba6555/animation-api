@@ -18,7 +18,7 @@ from .config import settings
 from .errors import APIError, ErrorCode
 from .logging_setup import configure_logging
 from .ratelimit import TokenBucketLimiter
-from .render import still2motion
+from .render import generative, still2motion
 from .render.probe import ffmpeg_bin, ffprobe_bin
 from .runner import Runner
 from .schemas import GenerateRequest, JobAccepted, JobView, Limits, ModelInfo, WarmupResult
@@ -434,7 +434,7 @@ async def models():
             {
                 "id": "generative_space",
                 "kind": "generative-image-to-video",
-                "available": bool(settings.generative_enabled),
+                "available": bool(settings.generative_enabled) and not generative.quota_blocked(),
                 "notes": "Calls a public Hugging Face Space (someone else's GPU). Queue time and completion are not guaranteed. Off by default while we measure whether a call spends the account's own ZeroGPU quota (the quota is charged per token, and the account's ~300 GPU-seconds/day belong to the Kemet station).",
                 "limits": {"timeout_s": settings.generative_timeout_s, "queue": "unknown, set by the Space"},
             },
@@ -459,10 +459,11 @@ async def limits(request: Request):
         },
         "tier_generative": {
             "name": "generative_space",
-            "available": bool(settings.generative_enabled),
+            "available": bool(settings.generative_enabled) and not generative.quota_blocked(),
+            "quota": generative.quota_status(),
             "how": "queues a job on a public Hugging Face Space; the GPU is the Space owner's",
             "guarantees": "none: queue length, cold starts and endpoint changes are outside our control",
-            "why_off_by_default": "ZeroGPU quota is charged per token, not per Space: a call made with this account's token spends the same ~300 GPU-seconds/day that the Kemet station needs",
+            "quota_rule": "ZeroGPU quota is charged per token, not per Space: a call made with this account's token spends the same free daily GPU-seconds that the Kemet station needs",
         },
         "rate_limit": {
             "per_hour_per_client": settings.rate_limit_per_hour,

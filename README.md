@@ -60,7 +60,13 @@ camera push-in / pull-out / pan / handheld, breathing, light drift, dust motes, 
 H.264 MP4 at the requested size. It is deterministic: same image + same params + same seed gives
 the same file.
 
-**The public API is 2.5D, not generative.** It cannot invent a new pose, a new expression or a new
+**Generative motion is on by default, and it depends on a free GPU quota that runs out.** The API first
+tries a public Hugging Face Space running Wan 2.x image-to-video on ZeroGPU; if the Space or the quota
+fails, it renders with the deterministic tier instead, so a request always comes back with a clip.
+Measured on 2026-12-14: the account's free ZeroGPU allowance was already spent by midday
+(`You have exceeded your ZeroGPU runs limit`), so generative calls fell back to 2.5D until the daily reset.
+
+**The deterministic tier is 2.5D, not generative.** It cannot invent a new pose, a new expression or a new
 character angle. Generative image-to-video needs a GPU, and every route we measured is closed to a
 free public endpoint:
 

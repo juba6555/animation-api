@@ -80,7 +80,24 @@ contract and needs a redesign. Hugging Face static Spaces can still host the doc
 | Call with the account token | **not run at all**, on purpose: the quota is charged per token, so it would spend the Kemet station's ~300 GPU-seconds/day |
 | CPU-basic Space `waloneai/SDXT-Image-To-Video` (not on ZeroGPU, no token), two attempts with `duration=2`, `fps=6` | no result within ~3.5 minutes total; killed both times |
 
-Decision (2026-12-14, after the CPU-basic test): **generative is closed.** The public deployment stays 2.5D. `GENERATIVE_ENABLED=false` by default; the code path exists
+Decision update (2026-12-14 07:10 EET, after the operator reopened the original brief): the generative tier is
+**required by the contract**, so it is enabled again by default (`GENERATIVE_ENABLED=true`) with
+`still2motion` as the guaranteed fallback, and a fast-skip when the account's ZeroGPU quota is exhausted.
+
+Measured at 07:10 EET with the Kemet plate `ep15_s04_sitdown` and the account token:
+
+- `Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom` (ZeroGPU, `/generate_video`, params:
+  input_image, last_image, prompt, steps, duration_seconds, seed, ...) answered immediately with
+  `AppError: You have exceeded your ZeroGPU runs limit. Subscribe to Hugging Face PRO to get 40 min of
+  ZeroGPU quota a day - https://huggingface.co/subscribe/pro?from=ZeroGPU`.
+- So the account's free daily ZeroGPU allowance is spent (the production station used it earlier today).
+  Nothing generative can run until it resets; PRO is $9/month and the zero-spend rule forbids it.
+- `Wan-AI/Wan2.1` (the official Space) is in `RUNTIME_ERROR` right now, so the Wan2.1 + Pixar LoRA route
+  has no working host at this moment either.
+
+What the code does about it: `app/render/generative.py` remembers the quota refusal for 6 hours and skips
+the Space round trip, `/v1/limits` reports `quota.blocked`, and every request still returns a clip via
+`still2motion` instead of failing. `GENERATIVE_ENABLED=false` by default; the code path exists
 (`app/render/generative.py`, runtime endpoint discovery, primary + backup Space, timeouts) and falls back
 to the deterministic renderer on any failure. Two tests cover both branches with a mocked Space.
 

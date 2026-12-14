@@ -11,12 +11,24 @@ falls back to the deterministic renderer.
 import logging
 import os
 import shutil
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("generative")
 
-DEFAULT_SPACES = "Wan-AI/Wan2.2-I2V-A14B,fffiloni/wan2-2-i2v"
+DEFAULT_SPACES = (
+    "Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom,"
+    "Upsampler/wan-2-2-14b-image-to-video,"
+    "Wan-AI/Wan2.1"
+)
+
+# When the account's ZeroGPU quota is gone, every Space refuses us until the quota resets.
+# Remember the refusal so the next requests fail fast instead of paying a round trip each time.
+_QUOTA_BLOCK_SECONDS = 6 * 3600
+_state_lock = threading.Lock()
+_quota_blocked_until = 0.0
+_last_quota_message = ""
 
 
 def _space_list() -> List[str]:
@@ -26,6 +38,27 @@ def _space_list() -> List[str]:
 
 def enabled() -> bool:
     return os.getenv("GENERATIVE_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+
+
+def quota_blocked() -> bool:
+    with _state_lock:
+        return time.time() < _quota_blocked_until
+
+
+def quota_status() -> Dict[str, Any]:
+    with _state_lock:
+        return {
+            "blocked": time.time() < _quota_blocked_until,
+            "blocked_until_unix": int(_quota_blocked_until),
+            "last_message": _last_quota_message,
+        }
+
+
+def _note_quota_error(message: str) -> None:
+    global _quota_blocked_until, _last_quota_message
+    with _state_lock:
+        _quota_blocked_until = time.time() + _QUOTA_BLOCK_SECONDS
+        _last_quota_message = message[:300]
 
 
 def _hf_token() -> Optional[str]:
@@ -79,6 +112,12 @@ def generate(
     except ImportError as exc:  # pragma: no cover - dependency is pinned in requirements
         raise RuntimeError("gradio_client is not installed") from exc
 
+    if quota_blocked():
+        raise RuntimeError(
+            "ZeroGPU quota exhausted for this account; skipping generative attempt. "
+            + quota_status()["last_message"]
+        )
+
     token = _hf_token()
     errors: List[str] = []
     started = time.time()
@@ -120,7 +159,11 @@ def generate(
                 "requested_fps": fps,
             }
         except Exception as exc:  # noqa: BLE001 - a Space failing is normal
-            errors.append(f"{space}: {type(exc).__name__}: {str(exc)[:160]}")
+            message = f"{type(exc).__name__}: {str(exc)[:200]}"
+            errors.append(f"{space}: {message}")
+            if "ZeroGPU runs limit" in str(exc) or "ZeroGPU quota" in str(exc):
+                _note_quota_error(message)
+                break
             logger.warning("space failed", extra={"error_code": "GENERATIVE_FAILED", "tier": space})
     raise RuntimeError("all generative spaces failed: " + " | ".join(errors))
 

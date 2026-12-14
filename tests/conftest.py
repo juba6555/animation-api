@@ -11,6 +11,8 @@ os.environ.setdefault("RATE_LIMIT_PER_HOUR", "600")
 os.environ.setdefault("RATE_LIMIT_BURST", "200")
 os.environ.setdefault("QUEUE_CAPACITY", "50")
 os.environ.setdefault("LOG_LEVEL", "WARNING")
+# tests must never call a real Space: the generative tier is exercised with mocks only
+os.environ.setdefault("GENERATIVE_ENABLED", "false")
 os.environ.setdefault("PUBLIC_BASE_URL", "https://example.hf.space")
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))

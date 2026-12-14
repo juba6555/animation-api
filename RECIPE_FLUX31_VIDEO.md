@@ -50,6 +50,15 @@ Result (clip 2, plate `ep22_s11_commander`): head turns to profile and returns t
 arms ever enter frame, identity and background hold, camera pushes in slightly. This is the pattern to
 reuse for talking-head shots.
 
+## Rule: a forbidden detail goes first
+
+When a clip has one thing that must not change (an empty eye socket, a missing hand, a scar, a colour),
+put it in the **first clause** of the prompt, stated positively and negatively, e.g.
+`the left eye socket stays empty for the whole clip, no iris appears, ...`.
+
+Why: it worked first try on the Nefertiti bust (clip 4) after failing to hold a similar constraint when
+it sat at the end of a prompt. The model weights the opening of the prompt more heavily.
+
 ## Post-processing (do this before it enters an episode)
 
 | Need | Command |
@@ -83,8 +92,9 @@ stone, very slight camera push-in, keep the crown, the collar and every carved d
 identical to the reference image, cinematic
 ```
 
-Two lessons: put the one thing that must not change **first** in the prompt (it gets more weight), and
-if the top of the head matters, drop the push-in (`camera locked off`) or the last frames crop it.
+Two lessons: put the one thing that must not change **first** in the prompt (see the rule above), and if
+the top of the head matters, drop the push-in (`camera locked off`) — or trim, which is what the
+operator does: only the first 90 frames of a 5 s clip are used, so a late crop never reaches the cut.
 
 **Note on hands:** when the plate has hands in frame, "hands not visible" is the wrong instruction (the
 model starts erasing them). Say instead: `hands hold the scroll perfectly still, no finger or arm

@@ -28,6 +28,11 @@ Deployed and verified live (2026-12-15 06:34 UTC):
   the station had already used the day's allowance). Fixed in v0.1.2: the probe asks for
   `tier=still2motion`, `--generative` opts in, and a ZeroGPU refusal is recorded as `refused` and
   excluded from `runs_used_today`.
+- Redeployed twice more the same session: `a578bdf5dc` (probe deterministic + refusals excluded) and
+  `11fe801173` (the runs-quota contract now also lives in the OpenAPI description, so `/docs` and
+  `/openapi.json` show it). Live check after the last deploy: `/health` `0.1.2`, `/openapi.json`
+  description present, `/v1/limits` → `runs_used_today: 0`, `runs_remaining: 4`, and a deterministic
+  smoke run returned a 151,006-byte MP4 with `degraded: false` in 24.5 s.
 - That smoke run also produced a real deterministic clip through the public API: job
   `job_db74302164dd48bd`, 151,006 bytes, `GET /v1/jobs/.../video` 200 in 30.9 s. `degraded: true`
   with the refusal message, which is the documented contract.

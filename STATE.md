@@ -171,6 +171,11 @@ in the loop:
 - Quota spent: roughly 50-60 GPU-seconds of the account's ~300/day (a 5 s 480p Wan clip measures
   82-105 s, so a 3 s clip is proportionally less).
 
+Second clip, same route, a **face plate** (`ep22_s11_commander`, 3 s, 480x832, "slow head turn to the
+right then back to camera, subtle breathing, no arm movement"): `succeeded`, `tier: generative`,
+30.8 s end to end, 465,783 bytes, h264 480x832, 49 frames, 3.06 s. Identity held, no distortion; motion
+is subtler than the FLUX 3.1 clips because the Space runs 4 steps to save quota.
+
 This closes the north-star gap that was open yesterday: the API can now produce generative output
 itself. What it does not change: the quota is small and shared with the production station, so the
 generative tier is best-effort and still falls back to the deterministic renderer.

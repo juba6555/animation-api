@@ -435,8 +435,13 @@ async def models():
                 "id": "generative_space",
                 "kind": "generative-image-to-video",
                 "available": bool(settings.generative_enabled) and not generative.quota_blocked(),
-                "notes": "Calls a public Hugging Face Space (someone else's GPU). Queue time and completion are not guaranteed, and the account's free ZeroGPU allowance is small and shared with the operator's production station. When the quota is gone the API records it and serves the deterministic tier instead, marking the job degraded.",
-                "limits": {"timeout_s": settings.generative_timeout_s, "queue": "unknown, set by the Space"},
+                "notes": "Calls a public Hugging Face Space (someone else's GPU). Queue time and completion are not guaranteed. The account's free ZeroGPU allowance is ~4-5 runs per day (runs, not GPU-seconds) and is shared with the operator's production station. When the quota is gone the API records it and serves the deterministic tier instead, marking the job degraded.",
+                "limits": {
+                    "timeout_s": settings.generative_timeout_s,
+                    "queue": "unknown, set by the Space",
+                    "runs_per_day": [settings.gpu_daily_runs, settings.gpu_daily_runs_high],
+                    "quota_unit": "runs",
+                },
             },
         ],
         "default": "still2motion",
@@ -446,6 +451,9 @@ async def models():
 @app.get("/v1/limits")
 async def limits(request: Request):
     state = request.app.state
+    now = time.time()
+    day_start = now - (now % 86400)  # 00:00 UTC
+    runs_used = state.store.count_gpu_runs_since(day_start)
     return {
         "service_version": settings.version,
         "tier_cpu": {
@@ -461,9 +469,20 @@ async def limits(request: Request):
             "name": "generative_space",
             "available": bool(settings.generative_enabled) and not generative.quota_blocked(),
             "quota": generative.quota_status(),
+            "quota_model": "runs per day, not GPU-seconds",
+            "quota_unit": "one run = one image-to-video generation started on a ZeroGPU Space",
+            "runs_per_day_measured": {
+                "low": settings.gpu_daily_runs,
+                "high": settings.gpu_daily_runs_high,
+                "measured_by": "the operator's production station on 2026-12-15: 4 runs completed, the 5th was refused",
+            },
+            "runs_used_today": runs_used,
+            "runs_remaining": max(0, settings.gpu_daily_runs - runs_used),
+            "runs_counted_from": "runs this API started since 00:00 UTC; the account is shared, so runs_remaining is an upper bound",
+            "shared_with": "the operator's Kemet production station (same Hugging Face account and token)",
             "how": "queues a job on a public Hugging Face Space; the GPU is the Space owner's",
             "guarantees": "none: queue length, cold starts and endpoint changes are outside our control",
-            "quota_rule": "ZeroGPU quota is charged per token, not per Space: a call made with this account's token spends the same free daily GPU-seconds that the Kemet station needs",
+            "quota_rule": "ZeroGPU quota is charged per token, not per Space: every generative run this API starts spends one of the same ~4-5 daily runs the station needs",
         },
         "rate_limit": {
             "per_hour_per_client": settings.rate_limit_per_hour,
@@ -475,7 +494,8 @@ async def limits(request: Request):
         "notes": [
             "Results are deleted after the retention window; download promptly.",
             "Same seed + same image + same params gives the same clip.",
-            "Generative motion (public Space) is on by default, but its queue time and duration are not guaranteed and it depends on a small shared free GPU quota; a degraded job says so in result.generative_fallback.",
+            "Generative motion (public Space) is on by default, but its queue time and duration are not guaranteed and it depends on a shared free GPU allowance of ~4-5 runs per day (runs, not GPU-seconds); a degraded job says so in result.generative_fallback.",
+            "The generative quota is shared with the operator's production station: a run spent here is a run the station cannot use, and runs_remaining cannot see the station's runs.",
         ],
     }
 

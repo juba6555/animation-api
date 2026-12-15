@@ -60,7 +60,10 @@ camera push-in / pull-out / pan / handheld, breathing, light drift, dust motes, 
 H.264 MP4 at the requested size. It is deterministic: same image + same params + same seed gives
 the same file.
 
-**Generative motion is on by default, and it depends on a free GPU quota that runs out.** The API first
+**Generative motion is on by default, and it depends on a free GPU quota that runs out.** The allowance
+is counted in **runs, not GPU-seconds**: measured on 2026-12-15, the whole account gets about **4-5
+generative runs a day**, shared with the operator's production station (details under
+[Limits](#limits-real-numbers)). The API first
 tries a public Hugging Face Space running Wan 2.x image-to-video on ZeroGPU; if the Space or the quota
 fails, it renders with the deterministic tier instead, so a request always comes back with a clip.
 Measured on 2026-12-14: the account's free ZeroGPU allowance was already spent by midday
@@ -77,9 +80,10 @@ free public endpoint:
   ZeroGPU runs limit. Authenticate with a Hugging Face token for more quota."
 - The non-ZeroGPU alternative (SVD on cpu-basic) does not answer in usable time: two attempts on
   `waloneai/SDXT-Image-To-Video` with `duration=2, fps=6` returned nothing within ~3.5 minutes.
-- Calling it with this account's token spends the account's own ZeroGPU quota (~300 GPU-seconds per
-  day, measured), which is the budget the operator's production station runs on. The quota is charged
-  per token, not per Space.
+- Calling it with this account's token spends the account's own ZeroGPU allowance: **~4-5 runs per
+  day for the whole account** (measured 2026-12-15: 4 runs completed, the 5th refused), which is the
+  budget the operator's production station runs on. The allowance is metered in runs and charged per
+  token, not per Space.
 
 So `tier=generative` exists in the contract but is off by default: it is an operator-only switch
 (`GENERATIVE_ENABLED=true`) and, when on, still falls back to the deterministic renderer if the Space
@@ -159,6 +163,50 @@ Our own overhead on the generative path is about 1 s (client + endpoint discover
 minutes); the rest belongs to the Space and cannot be scheduled from here.
 
 ## Limits (real numbers)
+
+These are the values the running service returns, not a plan. `/v1/limits` is the machine-readable copy.
+
+| Limit | Value | Notes |
+|---|---|---|
+| Duration | 1-8 s | `MIN_DURATION_S` / `MAX_DURATION_S` |
+| FPS | 12-30 | default 24 |
+| Frame size | 128 px min side, 1280x1280 max | `MIN_SIDE`, `MAX_WIDTH`, `MAX_HEIGHT` |
+| Image upload | 12 MB | `MAX_IMAGE_BYTES` |
+| Rate limit | 30 requests/hour per client IP, burst 5 | `RATE_LIMIT_PER_HOUR`, `RATE_LIMIT_BURST` |
+| Queue | 20 jobs | full queue returns `429 QUEUE_FULL` |
+| Retention | video 1 h, job row 24 h | download promptly |
+| Deterministic render | 2-15 s for 5 s at 720x1280 | 0.1-CPU free instance, ~0.44 s/frame at 480x854 |
+| Generative runs | **~4-5 runs/day for the whole account** | shared with the operator's Kemet station |
+
+### The generative quota is counted in runs, not GPU-seconds
+
+Measured on 2026-12-15 by the operator's production station: 4 image-to-video runs completed and the
+5th was refused with `You have exceeded your ZeroGPU runs limit`. Each run is one clip (roughly 12-15 s
+of GPU time booked per run, but the allowance is metered per run, not per second). So the honest
+capacity is **4-5 generative clips a day for the entire Hugging Face account**, and the station and
+this API draw from the same pool.
+
+`/v1/limits` reports it:
+
+```json
+{
+  "tier_generative": {
+    "available": true,
+    "quota_model": "runs per day, not GPU-seconds",
+    "quota_unit": "one run = one image-to-video generation started on a ZeroGPU Space",
+    "runs_per_day_measured": {"low": 4, "high": 5, "measured_by": "the operator's production station on 2026-12-15: 4 runs completed, the 5th was refused"},
+    "runs_used_today": 2,
+    "runs_remaining": 2,
+    "shared_with": "the operator's Kemet production station (same Hugging Face account and token)"
+  }
+}
+```
+
+`runs_used_today` counts only the runs **this API** started since 00:00 UTC. The station's runs are not
+visible from here, so `runs_remaining` is an **upper bound**: if the station already spent the day's
+allowance, a request still comes back with a degraded clip carrying the refusal reason. A call that is
+skipped because the quota is already known to be gone spends no run, and its `generative_fallback`
+message says so.
 
 ## Errors
 

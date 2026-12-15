@@ -45,3 +45,16 @@ def test_probe_validates_size(tmp_path):
     assert info["codec"] == "h264"
     with pytest.raises(ProbeError):
         validate(str(out), 128, 128, 1.0)
+
+
+def test_store_counts_gpu_runs(tmp_path):
+    import time
+
+    from app.store import JobStore
+
+    store = JobStore(str(tmp_path / "jobs.db"))
+    assert store.count_gpu_runs_since(0) == 0
+    store.record_gpu_run("succeeded", "Saravutw/WAN2.2")
+    store.record_gpu_run("failed", "AppError: quota")
+    assert store.count_gpu_runs_since(0) == 2
+    assert store.count_gpu_runs_since(time.time() + 60) == 0

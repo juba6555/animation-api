@@ -23,6 +23,13 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_idem ON jobs(idempotency_key);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+CREATE TABLE IF NOT EXISTS gpu_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    outcome TEXT,
+    detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_gpu_runs_ts ON gpu_runs(ts);
 """
 
 TERMINAL = ("succeeded", "failed", "canceled")
@@ -103,6 +110,19 @@ class JobStore:
             row = conn.execute("SELECT COUNT(*) AS n FROM jobs WHERE status=?", (status,)).fetchone()
         return int(row["n"])
 
+    def record_gpu_run(self, outcome: str, detail: str = "") -> None:
+        """One row per generative attempt this service started (a ZeroGPU run is spent per attempt)."""
+        with self._lock, self._conn() as conn:
+            conn.execute(
+                "INSERT INTO gpu_runs (ts, outcome, detail) VALUES (?,?,?)",
+                (now_ts(), outcome, (detail or "")[:200]),
+            )
+
+    def count_gpu_runs_since(self, since_ts: float) -> int:
+        with self._conn() as conn:
+            row = conn.execute("SELECT COUNT(*) AS n FROM gpu_runs WHERE ts >= ?", (since_ts,)).fetchone()
+        return int(row["n"])
+
     def requeue_stale_running(self) -> int:
         """On startup, put jobs left in 'running' by a previous process back in the queue."""
         with self._lock, self._conn() as conn:
@@ -113,6 +133,7 @@ class JobStore:
         cutoff = now_ts() - row_ttl_s
         with self._lock, self._conn() as conn:
             cur = conn.execute("DELETE FROM jobs WHERE created_at < ? AND status IN ('succeeded','failed','canceled')", (cutoff,))
+            conn.execute("DELETE FROM gpu_runs WHERE ts < ?", (now_ts() - 7 * 86400,))
             return cur.rowcount or 0
 
     @staticmethod

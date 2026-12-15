@@ -38,9 +38,9 @@ No external service, no database server, no queue broker, no API keys. One proce
 ## Why the tiers look like this
 
 The brief asked for Pixar-style generative motion with free open models. Generative image-to-video
-needs a GPU. The only free GPU we have is the channel Hugging Face account's ZeroGPU quota, measured at
-about 300 GPU-seconds per day (~3 five-second Wan 2.2 clips), and that quota is what the Kemet production
-station runs on. Spending it on a public endpoint would break the station, so the public API does not
+needs a GPU. The only free GPU we have is the channel Hugging Face account's ZeroGPU allowance, which is
+metered in **runs, not GPU-seconds**: measured 2026-12-15, about **4-5 runs per day for the whole
+account**, and that allowance is what the Kemet production station runs on. Spending it on a public endpoint would break the station, so the public API does not
 expose it: `tier=gpu` is a documented `503`, not a silent failure.
 
 What is left is a deterministic CPU renderer that turns a still into moving footage. It is honest about

@@ -114,27 +114,37 @@ class Runner:
 
         # 1) generative backend (public Space) when the caller wants it and it is enabled
         if generative.enabled() and params.get("tier") in (None, "auto", "generative"):
-            try:
-                info = generative.generate(
-                    upload,
-                    out_path,
-                    params["duration_s"],
-                    params["fps"],
-                    params.get("prompt"),
-                    timeout_s=self.settings.generative_timeout_s,
-                )
-                probed = probe_video(out_path)
-                info.update(probed)
-                info["elapsed_ms"] = int((time.time() - started) * 1000)
-                info.pop("path", None)
-                self.store.update(job_id, status="succeeded", result=info)
-                return
-            except Exception as exc:  # noqa: BLE001 - fall through to the deterministic renderer
-                last_error = {
+            if generative.quota_blocked():
+                # a call we already know will be refused must not cost a run
+                generative_note = {
                     "code": ErrorCode.GENERATIVE_FAILED,
-                    "message": f"generative backend failed: {str(exc)[:300]}",
+                    "message": "ZeroGPU quota exhausted for this account; the generative attempt was "
+                    "skipped, so no run was spent. " + str(generative.quota_status().get("last_message") or ""),
                 }
-                generative_note = last_error
+            else:
+                try:
+                    info = generative.generate(
+                        upload,
+                        out_path,
+                        params["duration_s"],
+                        params["fps"],
+                        params.get("prompt"),
+                        timeout_s=self.settings.generative_timeout_s,
+                    )
+                    probed = probe_video(out_path)
+                    info.update(probed)
+                    info["elapsed_ms"] = int((time.time() - started) * 1000)
+                    info.pop("path", None)
+                    self.store.record_gpu_run("succeeded", str(info.get("space") or ""))
+                    self.store.update(job_id, status="succeeded", result=info)
+                    return
+                except Exception as exc:  # noqa: BLE001 - fall through to the deterministic renderer
+                    self.store.record_gpu_run("failed", f"{type(exc).__name__}: {exc}")
+                    last_error = {
+                        "code": ErrorCode.GENERATIVE_FAILED,
+                        "message": f"generative backend failed: {str(exc)[:300]}",
+                    }
+                    generative_note = last_error
 
         # 2) deterministic CPU renderer, with one lighter retry
         for index, attempt in enumerate(attempts):

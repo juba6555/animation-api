@@ -26,7 +26,7 @@ def _float(name: str, default: float) -> float:
 
 @dataclass(frozen=True)
 class Settings:
-    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.1.1"))
+    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.1.2"))
     data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "/data"))
 
     # generation limits
@@ -58,6 +58,11 @@ class Settings:
     # optional GPU tier (off by default: it spends the account's shared free GPU quota)
     enable_gpu_tier: bool = field(default_factory=lambda: _bool("ENABLE_GPU_TIER", False))
     gpu_daily_seconds: int = field(default_factory=lambda: _int("GPU_DAILY_SECONDS", 0))
+    # The account's free ZeroGPU allowance is counted in RUNS, not GPU-seconds. Measured by the
+    # operator's production station on 2026-12-15: 4 LeapTalk runs completed and the 5th was
+    # refused, so the whole account gets ~4-5 generative runs a day, shared with the station.
+    gpu_daily_runs: int = field(default_factory=lambda: _int("GPU_DAILY_RUNS", 4))
+    gpu_daily_runs_high: int = field(default_factory=lambda: _int("GPU_DAILY_RUNS_HIGH", 5))
     gpu_space: str = field(default_factory=lambda: os.getenv("GPU_SPACE", ""))
     hf_token: str = field(default_factory=lambda: os.getenv("HF_TOKEN", ""))
 

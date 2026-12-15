@@ -1,10 +1,23 @@
 # STATE
 
-_Last updated: 2026-12-14 00:38 UTC by the build agent (session 1)._
+_Last updated: 2026-12-15 06:30 UTC by the maintenance agent._
 
 ## Current status
 
-**v0.1.1.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.1.2.** Public base URL: https://animation-api-07sq.onrender.com
+
+Quota unit corrected (2026-12-15 06:30 UTC, docs + API, no generative call made):
+- The station measured the account's free ZeroGPU allowance in **runs**: 4 runs completed, the 5th
+  refused, ~12-15 s booked per run. Real capacity is **~4-5 runs per day for the whole account**, not
+  the "~300 GPU-seconds/day" written on 2026-12-14. Every doc that repeated the wrong unit was fixed
+  (README, ARCHITECTURE, KNOWN_ISSUES, API_SPEC, CHANGELOG).
+- `/v1/limits` now reports `quota_model: "runs per day, not GPU-seconds"`, `quota_unit`,
+  `runs_per_day_measured {low, high, measured_by}`, `runs_used_today`, `runs_remaining`,
+  `runs_counted_from`, `shared_with`. `runs_used_today` comes from a new `gpu_runs` table that records
+  every generative attempt; it can only see this service, so `runs_remaining` is an upper bound.
+- Quota-blocked requests no longer pay a doomed round trip: the runner checks the circuit breaker first,
+  records no run, and the degraded result says `no run was spent`.
+- pytest 37 passed (3 new), secrets scan clean. No generation attempted: the day's runs stay with the station.
 
 Maintenance session 2026-12-14 12:12 EET (10:12 UTC):
 - pytest 34 passed, `check_secrets.py` clean, `/health` 200.
@@ -214,8 +227,11 @@ Nothing is open for v0.1.0. Optional follow-ups:
 ## Decisions log
 
 - 2026-12-14: tier `still2motion` (deterministic CPU animation) is the only enabled tier. The generative
-  GPU tier is refused with `503 GPU_TIER_DISABLED` because the account's ~300 GPU-seconds/day are reserved
+  GPU tier is refused with `503 GPU_TIER_DISABLED` because the account's free GPU allowance is reserved
   for the Kemet production station.
+- 2026-12-15: that allowance is counted in **runs, not GPU-seconds** (~4-5 runs/day, measured by the
+  station). The API documents and reports it in runs; `runs_remaining` is an upper bound because the
+  station's runs are invisible from here.
 - 2026-12-14: async contract (POST returns `job_id`) kept even though a single instance could render inline,
   because the contract must survive the move to a slower or serverless host.
 - 2026-12-14: no secrets in code; tokens live only in the agent's environment files.

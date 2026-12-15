@@ -262,3 +262,51 @@ def test_generative_failure_falls_back(client, png_b64, monkeypatch):
     job = wait_for_job(client, resp.json()["job_id"])
     assert job["status"] == "succeeded", job
     assert job["result"]["tier"] == "still2motion"
+
+
+def test_limits_reports_gpu_runs_not_seconds(client):
+    """The generative allowance is counted in runs, and /v1/limits counts this service's runs."""
+    import app.main as main_module
+
+    gen = client.get("/v1/limits").json()["tier_generative"]
+    assert gen["quota_model"] == "runs per day, not GPU-seconds"
+    assert gen["quota_unit"].startswith("one run =")
+    assert gen["runs_per_day_measured"]["low"] >= 1
+    assert gen["runs_per_day_measured"]["high"] >= gen["runs_per_day_measured"]["low"]
+    assert "Kemet" in gen["shared_with"]
+    before = gen["runs_used_today"]
+    assert isinstance(before, int) and before >= 0
+    assert gen["runs_remaining"] == max(0, gen["runs_per_day_measured"]["low"] - before)
+
+    main_module.app.state.store.record_gpu_run("succeeded", "unit-test")
+    after = client.get("/v1/limits").json()["tier_generative"]
+    assert after["runs_used_today"] == before + 1
+    assert after["runs_remaining"] <= gen["runs_remaining"]
+
+
+def test_quota_blocked_job_spends_no_run(client, png_b64, monkeypatch):
+    """A call we already know will be refused must not cost a GPU run, and must say so."""
+    import app.main as main_module
+    from app.render import generative
+
+    monkeypatch.setenv("GENERATIVE_ENABLED", "true")
+    monkeypatch.setattr(generative, "quota_blocked", lambda: True)
+    monkeypatch.setattr(
+        generative,
+        "quota_status",
+        lambda: {"blocked": True, "blocked_until_unix": 0, "last_message": "You have exceeded your ZeroGPU runs limit."},
+    )
+
+    def must_not_call(*args, **kwargs):
+        raise AssertionError("generative.generate must not run while the quota is blocked")
+
+    monkeypatch.setattr(generative, "generate", must_not_call)
+    store = main_module.app.state.store
+    before = store.count_gpu_runs_since(0)
+
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "generative", **FAST})
+    job = wait_for_job(client, resp.json()["job_id"])
+    assert job["status"] == "succeeded"
+    assert job["result"]["degraded"] is True
+    assert "no run was spent" in job["result"]["generative_fallback"]["message"]
+    assert store.count_gpu_runs_since(0) == before

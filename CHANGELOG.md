@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.2 — 2026-12-15
+
+- **Quota model corrected in the docs and the API: runs, not GPU-seconds.** The operator's station
+  measured the account's free ZeroGPU allowance on 2026-12-15: 4 image-to-video runs completed and the
+  5th was refused, so the real capacity is ~4-5 runs per day for the whole account, shared with the
+  station. Earlier notes said "~300 GPU-seconds/day"; that unit was wrong.
+- `/v1/limits` now returns `quota_model`, `quota_unit`, `runs_per_day_measured {low, high, measured_by}`,
+  `runs_used_today`, `runs_remaining`, `runs_counted_from` and `shared_with` under `tier_generative`.
+- New `gpu_runs` table in the job store records every generative attempt (success or failure), so
+  `runs_used_today` is a real count rather than a guess. Rows older than 7 days are pruned.
+- A request that arrives while the quota circuit breaker is open now spends **no** run: the generative
+  attempt is skipped and the degraded result says `no run was spent` instead of paying a doomed call.
+- `/v1/models` publishes `runs_per_day` and `quota_unit` for the generative tier.
+- README gained a "Limits (real numbers)" section with the measured table and a `/v1/limits` sample.
+- 37 tests (3 new: run counting, `/v1/limits` run fields, quota-blocked job spends no run).
+
 ## v0.1.1 — 2026-12-14
 
 - Generative tier on by default (`GENERATIVE_ENABLED=true`) with a guaranteed fallback to the

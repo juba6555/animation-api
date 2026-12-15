@@ -15,6 +15,8 @@ Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
   slower and much heavier: 480x854 3 s seed 11 went 24,415 ms / 151,006 bytes (v0.1.2) →
   **29,419 ms / 489,611 bytes (v0.1.3)**. Reverted in v0.1.4 and redeployed. Rule for this renderer:
   judge speed work by the live end-to-end number only; x264 on 0.1 vCPU dominates the Python side.
+- v0.1.4 deployed and verified live (`c5cc3f5f06`): `/health` `0.1.4`, and the same probe job now returns
+  **151,006 bytes, sha256 `e3954695…`** (byte-identical to v0.1.2) in 25,290 ms. Baseline restored.
 - Still open from ROADMAP #2: the encoder is the real cost. A useful next experiment is encoder settings
   (preset/CRF/tune) measured on the live host, not more numpy work.
 

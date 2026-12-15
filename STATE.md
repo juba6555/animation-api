@@ -188,6 +188,16 @@ no hardware. This project's only Space attempt returned `402 Payment Required` a
 and the deployment lives on Render. The Space's README points at `github.com/juba65555/pixar-video-tool`,
 which returns 404; this account has exactly one repository, `juba6555/animation-api`.
 
+## Latency work (2026-12-15 02:30 EET, no quota spent)
+
+Measured the generative path's own overhead with the Space client only (no generation, no GPU):
+client init **0.84 s**, `view_api` discovery **0.00 s** (cached by the library), endpoint pick **0.00 s**.
+So of the 56.9 s first call vs 30.8 s warm call, roughly **1 s is ours** and the rest is the Space's
+queue and GPU allocation, which we cannot schedule from here.
+
+Change shipped: the Space client and its discovered endpoint are cached per (space, token) for 15
+minutes, so every call after the first skips the 0.8 s setup. Cache is dropped on any error.
+
 ## Next step
 
 Nothing is open for v0.1.0. Optional follow-ups:

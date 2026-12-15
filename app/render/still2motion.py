@@ -114,6 +114,16 @@ def render(
     vig = _vignette(width, height)
     mx, my, mr, msp, mph, mgn = _motes(width, height, 34, rng)
     grain_sigma = float(max(0.0, grain))
+    # Grain is drawn once into a slightly oversized pool and cropped at a random offset each frame.
+    # Generating 3 full-frame gaussian arrays per frame cost ~25 ms at 720p on the free host's CPU;
+    # cropping from a pool costs ~2 ms and still moves the grain every frame.
+    grain_pool = None
+    grain_slack_y = grain_slack_x = 0
+    if grain_sigma > 0:
+        grain_slack_y = max(1, height // 4)
+        grain_slack_x = max(1, width // 4)
+        grain_pool = rng.standard_normal((height + grain_slack_y, width + grain_slack_x), dtype=np.float32)
+        grain_pool *= grain_sigma
 
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     cmd = [
@@ -150,9 +160,11 @@ def render(
                     py = (my[k] - msp[k] * height * t * 8.0) % height
                     _stamp(arr, px, py, mr[k], mgn[k] * (0.6 + 0.4 * math.sin(math.tau * 0.5 * t + mph[k])))
 
-            arr *= vig[..., None]
-            if grain_sigma > 0:
-                arr += rng.normal(0.0, grain_sigma, arr.shape).astype(np.float32)
+            np.multiply(arr, vig[..., None], out=arr)
+            if grain_pool is not None:
+                gy = int(rng.integers(0, grain_slack_y + 1))
+                gx = int(rng.integers(0, grain_slack_x + 1))
+                np.add(arr, grain_pool[gy:gy + height, gx:gx + width][..., None], out=arr)
             fade = min(1.0, t / 0.06) * min(1.0, (1.0 - t) / 0.06) if total > 6 else 1.0
             if fade < 1.0:
                 arr *= 0.35 + 0.65 * fade

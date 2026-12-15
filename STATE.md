@@ -1,10 +1,19 @@
 # STATE
 
-_Last updated: 2026-12-15 06:30 UTC by the maintenance agent._
+_Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET maintenance)._
 
 ## Current status
 
-**v0.1.2.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.1.3.** Public base URL: https://animation-api-07sq.onrender.com
+
+Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
+- Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest
+  1597 ms, disk 68 GB free), `/v1/limits` 200, CI green on `7b94f6dc` including the 08:00 UTC scheduled
+  probe (which now runs deterministic, so it spent no run).
+- Top item from ROADMAP #2 (speed): grain generation was the biggest per-frame Python cost. Rewrote it
+  to crop from a pre-drawn noise pool. Local: 720p 2 s 3583 → 2616 ms (-27%), 480x854 3 s 2473 →
+  1701 ms (-31%), grain amplitude unchanged (decoded std 3.03 both, 2x-zoom crop identical),
+  determinism preserved. Shipped as v0.1.3.
 
 Quota unit corrected (2026-12-15 06:30 UTC, docs + API, no generative call made):
 - The station measured the account's free ZeroGPU allowance in **runs**: 4 runs completed, the 5th

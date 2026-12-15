@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.3 — 2026-12-15
+
+- **Faster deterministic renderer.** Grain was regenerated as three full-frame gaussian arrays every
+  frame (~25 ms/frame at 720p, the single biggest Python cost). It is now drawn once into a slightly
+  oversized pool and cropped at a random offset per frame (~2 ms). Measured locally: 720p 2 s
+  3583 → 2616 ms (-27%), 480x854 3 s 2473 → 1701 ms (-31%). Same grain amplitude: decoded frame
+  std 3.03 in both, frame-to-frame difference 0.67 → 0.80, and a 2x zoom crop of the same frame from
+  each build is visually identical. Determinism (same seed, same file) still holds.
+- x264 bitrate rises at the same CRF (480p 2 s: 137 KB → 254 KB) because the grain pattern now moves
+  more per frame; quality is unchanged and the files stay small.
+- 38 tests green.
+
 ## v0.1.2 — 2026-12-15
 
 - **Quota model corrected in the docs and the API: runs, not GPU-seconds.** The operator's station

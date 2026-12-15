@@ -85,20 +85,80 @@ So `tier=generative` exists in the contract but is off by default: it is an oper
 (`GENERATIVE_ENABLED=true`) and, when on, still falls back to the deterministic renderer if the Space
 fails. `/v1/models` and `/v1/limits` say all of this in machine-readable form.
 
+## API reference
+
+| Endpoint | Method | What it does |
+|---|---|---|
+| `/health` | GET | Process alive. Returns version and uptime. Always 200 while the app runs. |
+| `/ready` | GET | ffmpeg and ffprobe present, disk above the floor, renderer self-test passed. 200 or 503 with `problems[]`. |
+| `/v1/generate` | POST | Accepts the job, returns `202` with `job_id` and `status_url`. `202` is not "done": poll. |
+| `/v1/jobs/{job_id}` | GET | Job state: `queued`, `running`, `succeeded`, `failed`, `canceled`, plus `result` or `error`. |
+| `/v1/jobs/{job_id}/video` | GET | The MP4. `409 JOB_NOT_READY` while the job is running, `410 JOB_EXPIRED` after retention. |
+| `/v1/jobs/{job_id}` | DELETE | Cancels a queued job. A running render cannot be canceled (`409`). |
+| `/v1/models` | GET | Tiers and whether each is available right now. |
+| `/v1/limits` | GET | Live limits, queue depth, and the generative tier's quota state. |
+| `/v1/warmup` | POST | Renders a tiny test clip so the next real request does not pay cold-start cost. |
+
+### `POST /v1/generate`
+
+```json
+{
+  "image_url": "https://example.com/still.jpg",
+  "prompt": "optional, recorded with the job",
+  "duration_s": 3,
+  "fps": 24,
+  "width": 480,
+  "height": 832,
+  "motion": "push_in",
+  "seed": 42,
+  "tier": "auto"
+}
+```
+
+- Send **exactly one** of `image_url` or `image_base64` (a `data:` URI is accepted). Neither or both
+  returns `422 IMAGE_REQUIRED`.
+- `tier`: `auto` (default: try generative, fall back), `generative` (same, but the intent is explicit),
+  `still2motion` (deterministic only, never touches a GPU).
+- `motion`: `push_in`, `pull_out`, `pan_right`, `pan_left`, `handheld` — used only by `still2motion`.
+- `seed` makes the deterministic tier reproducible byte for byte.
+- Send `Idempotency-Key: <your key>` so a retry returns the original job instead of a second render.
+
+### What `degraded` means
+
+When the request asks for generative motion and the GPU route is unavailable — quota exhausted, Space
+asleep, Space error — the job still succeeds, on the deterministic renderer, and says so:
+
+```json
+{
+  "status": "succeeded",
+  "result": {
+    "tier": "still2motion",
+    "degraded": true,
+    "generative_fallback": {
+      "code": "GENERATIVE_FAILED",
+      "message": "generative backend failed: ... You have exceeded your ZeroGPU runs limit ..."
+    }
+  }
+}
+```
+
+`degraded: true` always means "you got the deterministic clip, not the generative one", and
+`generative_fallback.message` carries the upstream reason verbatim. A caller that needs generative
+output must check `result.tier` and treat anything else as a refusal, not as a result.
+
+### Latency, measured
+
+| Path | Observed | Where the time goes |
+|---|---|---|
+| Generative, first call after idle | 56.9 s | ~1 s client setup, the rest is the Space's queue and GPU allocation |
+| Generative, warm | 30.8 s | same route, Space already warm |
+| Deterministic, 3 s at 480x854 | 23.7 s | ~0.44 s per frame on a 0.1-CPU free instance |
+| Deterministic, 1 s at 256x256 | 2.1 s | ~0.18 s per frame |
+
+Our own overhead on the generative path is about 1 s (client + endpoint discovery, now cached for 15
+minutes); the rest belongs to the Space and cannot be scheduled from here.
+
 ## Limits (real numbers)
-
-| Item | Value |
-|---|---|
-| Duration | 1–8 s |
-| FPS | 12–30 |
-| Resolution | min side 128, max 1280 × 1280 |
-| Image size | 12 MB |
-| Rate limit | 30 requests/hour per client IP (burst 5) |
-| Queue | 20 jobs, first-in-first-out, one worker |
-| Retention | videos 1 h, job rows 24 h |
-| Typical render | 2–20 s for 5 s at 720×1280 |
-
-Read `/v1/limits` for the live values and current queue depth.
 
 ## Errors
 

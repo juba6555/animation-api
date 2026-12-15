@@ -26,6 +26,8 @@ DEFAULT_SPACES = (
 # When the account's ZeroGPU quota is gone, every Space refuses us until the quota resets.
 # Remember the refusal so the next requests fail fast instead of paying a round trip each time.
 _QUOTA_BLOCK_SECONDS = 6 * 3600
+_CLIENT_TTL_S = 900
+_clients: Dict[str, Any] = {}
 _state_lock = threading.Lock()
 _quota_blocked_until = 0.0
 _last_quota_message = ""
@@ -64,6 +66,23 @@ def _note_quota_error(message: str) -> None:
 def _hf_token() -> Optional[str]:
     token = os.getenv("HF_TOKEN", "").strip()
     return token or None
+
+
+def _warm_client(ClientCls, space: str, token: Optional[str]):
+    """Reuse the client and its discovered endpoint for 15 minutes.
+
+    Creating a client costs ~0.8 s and the endpoint signature never changes mid-day, so a warm
+    process skips both on every call after the first.
+    """
+    key = f"{space}|{'tok' if token else 'anon'}"
+    cached = _clients.get(key)
+    now = time.time()
+    if cached and now - cached[0] < _CLIENT_TTL_S:
+        return cached[1], cached[2]
+    client = _client(ClientCls, space, token)
+    picked = _pick_endpoint(client.view_api(return_format="dict", print_info=False))
+    _clients[key] = (now, client, picked)
+    return client, picked
 
 
 def _client(ClientCls, space: str, token: Optional[str]):
@@ -127,8 +146,7 @@ def generate(
             errors.append("deadline reached before trying " + space)
             break
         try:
-            client = _client(Client, space, token)
-            picked = _pick_endpoint(client.view_api(return_format="dict", print_info=False))
+            client, picked = _warm_client(Client, space, token)
             if not picked:
                 errors.append(f"{space}: no image endpoint")
                 continue
@@ -159,6 +177,7 @@ def generate(
                 "requested_fps": fps,
             }
         except Exception as exc:  # noqa: BLE001 - a Space failing is normal
+            _clients.pop(f"{space}|{'tok' if token else 'anon'}", None)
             message = f"{type(exc).__name__}: {str(exc)[:200]}"
             errors.append(f"{space}: {message}")
             if "ZeroGPU runs limit" in str(exc) or "ZeroGPU quota" in str(exc):

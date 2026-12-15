@@ -42,6 +42,12 @@ def enabled() -> bool:
     return os.getenv("GENERATIVE_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
 
 
+def is_quota_error(message: Any) -> bool:
+    """A ZeroGPU refusal costs no run: the allowance was already gone before we asked."""
+    text = str(message)
+    return "ZeroGPU runs limit" in text or "ZeroGPU quota" in text
+
+
 def quota_blocked() -> bool:
     with _state_lock:
         return time.time() < _quota_blocked_until
@@ -180,7 +186,7 @@ def generate(
             _clients.pop(f"{space}|{'tok' if token else 'anon'}", None)
             message = f"{type(exc).__name__}: {str(exc)[:200]}"
             errors.append(f"{space}: {message}")
-            if "ZeroGPU runs limit" in str(exc) or "ZeroGPU quota" in str(exc):
+            if is_quota_error(exc):
                 _note_quota_error(message)
                 break
             logger.warning("space failed", extra={"error_code": "GENERATIVE_FAILED", "tier": space})

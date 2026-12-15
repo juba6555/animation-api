@@ -41,3 +41,5 @@ variable, save (Render redeploys), then revoke the old token.
 
 `GENERATIVE_ENABLED` (default `true`), `GENERATIVE_SPACES` (comma-separated Space list, first is
 primary), and `GENERATIVE_TIMEOUT_S` (default 300) control the generative tier.
+`scripts/smoke_test.py <base-url>` is deterministic (`tier=still2motion`) so a routine probe never spends
+one of the account's ~4-5 daily generative runs; add `--generative` only when you mean to test the GPU path.

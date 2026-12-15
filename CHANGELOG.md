@@ -14,7 +14,13 @@
   attempt is skipped and the degraded result says `no run was spent` instead of paying a doomed call.
 - `/v1/models` publishes `runs_per_day` and `quota_unit` for the generative tier.
 - README gained a "Limits (real numbers)" section with the measured table and a `/v1/limits` sample.
-- 37 tests (3 new: run counting, `/v1/limits` run fields, quota-blocked job spends no run).
+- The 6-hourly live smoke probe now asks for `tier=still2motion` by default (`--generative` to opt in).
+  An uptime probe must never spend one of the account's ~4-5 daily runs. Found the hard way on
+  2026-12-15: the first post-deploy smoke attempted a generative run and was refused.
+- A ZeroGPU refusal is recorded as `refused` and excluded from `runs_used_today`: a refused call
+  spends nothing, so it must not look like a spent run.
+- 38 tests (4 new: run counting, `/v1/limits` run fields, quota-blocked job spends no run, quota
+  refusal spends no run).
 
 ## v0.1.1 — 2026-12-14
 

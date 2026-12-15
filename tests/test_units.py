@@ -55,6 +55,7 @@ def test_store_counts_gpu_runs(tmp_path):
     store = JobStore(str(tmp_path / "jobs.db"))
     assert store.count_gpu_runs_since(0) == 0
     store.record_gpu_run("succeeded", "Saravutw/WAN2.2")
-    store.record_gpu_run("failed", "AppError: quota")
+    store.record_gpu_run("failed", "AppError: boom")
+    store.record_gpu_run("refused", "You have exceeded your ZeroGPU runs limit")
     assert store.count_gpu_runs_since(0) == 2
     assert store.count_gpu_runs_since(time.time() + 60) == 0

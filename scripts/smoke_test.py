@@ -9,7 +9,11 @@ import time
 import httpx
 from PIL import Image
 
-BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+# The probe must never spend one of the account's ~4-5 daily generative runs: it asks for the
+# deterministic tier by default. Pass --generative to exercise the GPU path on purpose.
+GENERATIVE = "--generative" in sys.argv[1:]
+BASE = (ARGS[0] if ARGS else "http://127.0.0.1:8000").rstrip("/")
 
 
 def make_png() -> str:
@@ -37,6 +41,7 @@ def main() -> int:
             "height": 854,
             "motion": "push_in",
             "seed": 11,
+            "tier": "generative" if GENERATIVE else "still2motion",
         }
         started = time.time()
         resp = client.post(BASE + "/v1/generate", json=payload)

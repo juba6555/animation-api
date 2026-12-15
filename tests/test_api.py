@@ -310,3 +310,26 @@ def test_quota_blocked_job_spends_no_run(client, png_b64, monkeypatch):
     assert job["result"]["degraded"] is True
     assert "no run was spent" in job["result"]["generative_fallback"]["message"]
     assert store.count_gpu_runs_since(0) == before
+
+
+def test_quota_refusal_spends_no_run(client, png_b64, monkeypatch):
+    """A ZeroGPU refusal means the allowance was already gone, so it must not count as a run."""
+    import app.main as main_module
+    from app.render import generative
+
+    monkeypatch.setenv("GENERATIVE_ENABLED", "true")
+    monkeypatch.setattr(generative, "quota_blocked", lambda: False)
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError(
+            "all generative spaces failed: AppError: You have exceeded your ZeroGPU runs limit."
+        )
+
+    monkeypatch.setattr(generative, "generate", refuse)
+    store = main_module.app.state.store
+    before = store.count_gpu_runs_since(0)
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "generative", **FAST})
+    job = wait_for_job(client, resp.json()["job_id"])
+    assert job["status"] == "succeeded"
+    assert job["result"]["degraded"] is True
+    assert store.count_gpu_runs_since(0) == before

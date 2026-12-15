@@ -119,8 +119,12 @@ class JobStore:
             )
 
     def count_gpu_runs_since(self, since_ts: float) -> int:
+        """Runs that may have cost something. A 'refused' row is a ZeroGPU quota refusal, which spends nothing."""
         with self._conn() as conn:
-            row = conn.execute("SELECT COUNT(*) AS n FROM gpu_runs WHERE ts >= ?", (since_ts,)).fetchone()
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM gpu_runs WHERE ts >= ? AND COALESCE(outcome,'') != 'refused'",
+                (since_ts,),
+            ).fetchone()
         return int(row["n"])
 
     def requeue_stale_running(self) -> int:

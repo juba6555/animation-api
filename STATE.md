@@ -19,6 +19,19 @@ Quota unit corrected (2026-12-15 06:30 UTC, docs + API, no generative call made)
   records no run, and the degraded result says `no run was spent`.
 - pytest 37 passed (3 new), secrets scan clean. No generation attempted: the day's runs stay with the station.
 
+Deployed and verified live (2026-12-15 06:34 UTC):
+- Render deploy `dep-dcgdu6afngtc73e22ch0` from commit `06d00be3` succeeded; `/health` → `0.1.2`,
+  `/v1/limits` returns the new run fields (`runs_used_today: 0`, `runs_remaining: 4` on the fresh instance).
+- The post-deploy smoke test exposed a real bug: `scripts/smoke_test.py` sent no `tier`, so the
+  **6-hourly CI probe was asking for a generative run every cycle**. On the first run after the deploy it
+  attempted one and was refused with `You have exceeded your ZeroGPU runs limit` (so it spent nothing:
+  the station had already used the day's allowance). Fixed in v0.1.2: the probe asks for
+  `tier=still2motion`, `--generative` opts in, and a ZeroGPU refusal is recorded as `refused` and
+  excluded from `runs_used_today`.
+- That smoke run also produced a real deterministic clip through the public API: job
+  `job_db74302164dd48bd`, 151,006 bytes, `GET /v1/jobs/.../video` 200 in 30.9 s. `degraded: true`
+  with the refusal message, which is the documented contract.
+
 Maintenance session 2026-12-14 12:12 EET (10:12 UTC):
 - pytest 34 passed, `check_secrets.py` clean, `/health` 200.
 - Generative retry with the Kemet plate on `Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom`:

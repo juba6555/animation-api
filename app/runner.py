@@ -139,7 +139,9 @@ class Runner:
                     self.store.update(job_id, status="succeeded", result=info)
                     return
                 except Exception as exc:  # noqa: BLE001 - fall through to the deterministic renderer
-                    self.store.record_gpu_run("failed", f"{type(exc).__name__}: {exc}")
+                    detail = f"{type(exc).__name__}: {exc}"
+                    # a ZeroGPU refusal means the allowance was already gone: no run was spent
+                    self.store.record_gpu_run("refused" if generative.is_quota_error(detail) else "failed", detail)
                     last_error = {
                         "code": ErrorCode.GENERATIVE_FAILED,
                         "message": f"generative backend failed: {str(exc)[:300]}",

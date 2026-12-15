@@ -4,16 +4,19 @@ _Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET
 
 ## Current status
 
-**v0.1.3.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.1.4.** Public base URL: https://animation-api-07sq.onrender.com
 
 Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
 - Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest
   1597 ms, disk 68 GB free), `/v1/limits` 200, CI green on `7b94f6dc` including the 08:00 UTC scheduled
   probe (which now runs deterministic, so it spent no run).
-- Top item from ROADMAP #2 (speed): grain generation was the biggest per-frame Python cost. Rewrote it
-  to crop from a pre-drawn noise pool. Local: 720p 2 s 3583 → 2616 ms (-27%), 480x854 3 s 2473 →
-  1701 ms (-31%), grain amplitude unchanged (decoded std 3.03 both, 2x-zoom crop identical),
-  determinism preserved. Shipped as v0.1.3.
+- Top item from ROADMAP #2 (speed): grain generation was the biggest per-frame Python cost, so v0.1.3
+  cropped grain from a pre-drawn pool. Local microbenchmark said -27% at 720p, but the **live** job was
+  slower and much heavier: 480x854 3 s seed 11 went 24,415 ms / 151,006 bytes (v0.1.2) →
+  **29,419 ms / 489,611 bytes (v0.1.3)**. Reverted in v0.1.4 and redeployed. Rule for this renderer:
+  judge speed work by the live end-to-end number only; x264 on 0.1 vCPU dominates the Python side.
+- Still open from ROADMAP #2: the encoder is the real cost. A useful next experiment is encoder settings
+  (preset/CRF/tune) measured on the live host, not more numpy work.
 
 Quota unit corrected (2026-12-15 06:30 UTC, docs + API, no generative call made):
 - The station measured the account's free ZeroGPU allowance in **runs**: 4 runs completed, the 5th

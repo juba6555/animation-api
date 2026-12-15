@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.4 — 2026-12-15
+
+- **Reverted v0.1.3's grain pool.** It was faster in isolation (720p 2 s -27% locally) but slower on the
+  real host, where x264 dominates: the same live job (480x854, 3 s, fps 18, seed 11) went from
+  **24,415 ms / 151,006 bytes on v0.1.2** to **29,419 ms / 489,611 bytes on v0.1.3**. The pool-cropped
+  grain changes more per frame, so the encoder spent the saved Python time and then some. Back to
+  per-frame grain; the measured v0.1.2 numbers are the baseline again. Lesson recorded in STATE.md:
+  speed work on this renderer must be judged by the live end-to-end number, not by a Python microbenchmark.
+
 ## v0.1.3 — 2026-12-15
 
 - **Faster deterministic renderer.** Grain was regenerated as three full-frame gaussian arrays every

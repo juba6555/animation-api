@@ -448,7 +448,17 @@ async def models():
     }
 
 
-@app.get("/v1/limits")
+@app.get(
+    "/v1/limits",
+    description=(
+        "Live limits. tier_generative.quota_model is 'runs per day, not GPU-seconds': the account's free "
+        "ZeroGPU allowance is about 4-5 generative runs a day for the whole Hugging Face account (measured "
+        "2026-12-15: 4 runs completed, the 5th refused) and is shared with the operator's Kemet production "
+        "station. runs_used_today counts only the runs this API started since 00:00 UTC, so runs_remaining "
+        "is an upper bound. A request that cannot get a run still succeeds with result.degraded=true and "
+        "result.generative_fallback, never a silently different clip."
+    ),
+)
 async def limits(request: Request):
     state = request.app.state
     now = time.time()

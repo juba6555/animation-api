@@ -156,6 +156,25 @@ The public API must produce a real generative clip from a face plate with no hum
 Current gap: the API serves 2.5D itself; the generative path is either a public Space gated by the
 account's ZeroGPU quota or a manual FLUX Studio session. First move: try a BFL API key (see ROADMAP).
 
+## MILESTONE: the public API returned a generative clip (2026-12-15 02:25 EET)
+
+The ZeroGPU allowance reset overnight, and the deployed API served a real generative clip with no human
+in the loop:
+
+- `POST https://animation-api-07sq.onrender.com/v1/generate` with `tier=generative`, the Kemet plate
+  `ep15_s04_sitdown`, 3 s, 480×832, prompt "the seated workers breathe and glance toward the gate...".
+- Job `job_8e77911cf20e41df`: `succeeded`, **tier `generative`**, Space
+  `Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom`, end to end **56.9 s**, video 288,332 bytes,
+  ffprobe h264 480×832, 49 frames, 3.06 s.
+- A direct call to the same Space from this box took 22.7 s and returned 255,354 bytes (480x832, 49
+  frames), so the extra ~34 s is queue + API overhead, not rendering.
+- Quota spent: roughly 50-60 GPU-seconds of the account's ~300/day (a 5 s 480p Wan clip measures
+  82-105 s, so a 3 s clip is proportionally less).
+
+This closes the north-star gap that was open yesterday: the API can now produce generative output
+itself. What it does not change: the quota is small and shared with the production station, so the
+generative tier is best-effort and still falls back to the deterministic renderer.
+
 ## Not our Space (2026-12-14 16:39 EET)
 
 `huggingface.co/spaces/juba65555/pixar-video-tool` is **not this project**. Facts from the Hub API:

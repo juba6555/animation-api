@@ -93,7 +93,7 @@ class JobStore:
         cols = ", ".join(f"{k}=?" for k in fields)
         values: List[Any] = []
         for key, value in fields.items():
-            values.append(json.dumps(value) if key in ("result", "error") and value is not None else value)
+            values.append(json.dumps(value) if key in ("result", "error", "params") and value is not None else value)
         values.append(job_id)
         with self._lock, self._conn() as conn:
             conn.execute(f"UPDATE jobs SET {cols} WHERE id=?", values)

@@ -42,6 +42,30 @@ class JobAccepted(BaseModel):
     request_id: str
 
 
+class Shot(BaseModel):
+    prompt: Optional[str] = Field(default=None, description="What happens in this shot.")
+    duration_s: Optional[float] = Field(default=None, description="This shot's length; defaults to the scene duration.")
+    seed: Optional[int] = Field(default=None, description="Seed for this shot; defaults to the scene seed + index.")
+
+
+class ShotsRequest(BaseModel):
+    image_url: Optional[str] = Field(default=None, description="Plate for the first shot (public URL).")
+    image_base64: Optional[str] = Field(default=None, description="Plate for the first shot (base64 / data URI).")
+    from_job: Optional[str] = Field(default=None, description="Start from a frame of an earlier job's clip.")
+    from_timestamp_s: Optional[float] = Field(default=None, description="With from_job: which frame to start from.")
+    prompts: List[str] = Field(default_factory=list, description="One prompt per shot, in order (1-8).")
+    shots: List[Shot] = Field(default_factory=list, description="Alternative to prompts: per-shot prompt/duration/seed.")
+    duration_s: float = Field(default=3.0, description="Default length of each shot.")
+    tier: str = Field(default="generative", description="generative | auto | still2motion (applies to every shot).")
+    seed: Optional[int] = Field(default=None, description="Base seed; shot i uses seed + i when it has none.")
+    prompt: Optional[str] = Field(default=None, description="Shared prompt used for every shot that has none.")
+    stitch: bool = Field(default=True, description="Join the shots into one clip (ffmpeg, CPU only).")
+    fps: int = Field(default=24, description="Only used by the deterministic tier.")
+    width: int = Field(default=720, description="Only used by the deterministic tier.")
+    height: int = Field(default=1280, description="Only used by the deterministic tier.")
+    motion: str = Field(default="push_in", description="Only used by the deterministic tier.")
+
+
 class JobView(BaseModel):
     job_id: str
     status: str

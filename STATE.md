@@ -4,6 +4,16 @@ _Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET
 
 ## Current status
 
+Scenes + quota visibility, 2026-12-16 (v0.3.0):
+- `POST /v1/shots`: plate + `prompts[]` (max 8) + duration -> N shots chained by CPU frames and stitched
+  by ffmpeg. Each shot is its own job; a scene that runs out of quota parks and resumes at the failed
+  shot without regenerating the finished ones.
+- `GET /v1/quota` and a `quota` block in every 202: `exhausted`, `remaining_s`, budgets 300/120 s,
+  `runs_used_today`. `tier=generative` is refused with `503 GPU_QUOTA_EXHAUSTED` before any Space call
+  when the allowance is gone.
+- Operator-declared quota state lives in `GPU_QUOTA_EXHAUSTED_UNTIL` / `GPU_QUOTA_REMAINING_S` (HF has no
+  quota API). Clear both when the allowance resets.
+
 Durability, 2026-12-16 (v0.2.2):
 - A finished job is committed to the private Hub dataset `Juba6555/animation-api-jobs` (record JSON +
   mp4). `GET /v1/jobs/{id}`, `/video` and `/frame` fall back to it after a restart, so a job no longer
@@ -30,7 +40,7 @@ Real Space call, 2026-12-16 (v0.2.0):
   `QuotaExhausted` -> backup Space tried once -> `auto` degrades with `GPU_QUOTA_EXHAUSTED`, strict
   `generative` parks the job (`waiting_for: gpu_quota`) and the requeue loop retries it.
 
-**v0.2.2.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.3.0.** Public base URL: https://animation-api-07sq.onrender.com
 
 Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
 - Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest

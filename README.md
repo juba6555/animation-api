@@ -128,6 +128,65 @@ fails. `/v1/models` and `/v1/limits` say all of this in machine-readable form.
 - `seed` makes the deterministic tier reproducible byte for byte.
 - Send `Idempotency-Key: <your key>` so a retry returns the original job instead of a second render.
 
+### Scenes: many shots in one call
+
+`POST /v1/shots` builds a whole scene from one plate and a list of prompts. Each shot is a normal job
+(so each one is inspectable, downloadable and durable on its own), the hand-off between shots is a frame
+pulled by ffmpeg on our CPU, and the final stitch is ffmpeg too. The only GPU time spent is the shot
+generations themselves.
+
+```bash
+curl -X POST $BASE/v1/shots -H 'Content-Type: application/json' -d '{
+  "image_base64": "<plate>",
+  "prompts": ["he lifts his eyes from the scroll", "he turns toward the door", "he steps into the light"],
+  "duration_s": 3,
+  "tier": "generative",
+  "seed": 1200
+}'
+# 202
+# {"job_id":"job_...","status":"queued","kind":"scene","shot_count":3,
+#  "status_url":".../v1/jobs/job_...","video_url":null,
+#  "quota":{"exhausted":false,"remaining_s":103.4,"daily_budget_s":300,...}}
+```
+
+Poll `status_url`; the finished scene carries everything:
+
+```json
+{
+  "status": "succeeded",
+  "result": {
+    "kind": "scene",
+    "shot_count": 3,
+    "shots": [{"index": 0, "job_id": "job_...", "duration_s": 3.06, "bytes": 207547, "tier": "generative"}, ...],
+    "stitch": "copy",
+    "duration_s": 9.2,
+    "video_url": ".../v1/jobs/job_.../video",
+    "quota": {"exhausted": false, "remaining_s": 103.4}
+  }
+}
+```
+
+Parameters:
+
+| Field | Meaning |
+|---|---|
+| `image_url` / `image_base64` / `from_job` | The plate for shot 1. Exactly one. `from_job` starts the scene on a frame of an earlier clip. |
+| `prompts[]` | One prompt per shot, in order (max 8). |
+| `shots[]` | Or per-shot objects: `{prompt, duration_s, seed}`. |
+| `duration_s` | Default length of each shot (1-8 s). A 9-12 s scene is 3-4 shots of 3 s. |
+| `tier` | `generative` (default, strict), `auto`, `still2motion`. Applies to every shot. |
+| `seed` | Base seed; shot *i* uses `seed + i` unless it names its own. |
+| `stitch` | `true` (default) joins the shots into one clip; `false` keeps only the first shot as the scene file and lists every shot separately. |
+
+Scene rules:
+
+- Shots run one after another, because shot N+1 starts on shot N's last frame. A 3-shot scene of 3 s
+  clips is roughly three clip generations end to end.
+- If the allowance runs out mid-scene the scene **parks** (`waiting_for: "gpu_quota"`) and resumes at the
+  shot that failed: the shots already made are reused, not regenerated.
+- If a shot fails outright the scene fails with `error.shot_index` and `error.shots_done`.
+- The hand-off frame is CPU work, so a join never costs GPU time.
+
 ### Chaining shots (frame hand-off)
 
 A sequence is built one clip at a time: take the last frame of clip N and feed it to clip N+1, so the
@@ -224,7 +283,9 @@ makes chained shots possible (last frame of one clip becomes the first frame of 
 the frame size and rate from its own model (a 3 s request came back 480x832 at 16 fps). Those fields
 still apply to `still2motion`.
 
-**Quota.** ZeroGPU gives this account **5 minutes of GPU a day**, reset 24 hours after first use. A 3.5 s
+**Quota.** ZeroGPU gives this account **300 GPU-seconds a day** signed in (**120 s** without signing in,
+and anonymous runs are not charged to this account), reset 24 hours after first use. The platform also
+caps the number of runs per day, so it can refuse with "daily limit reached" while seconds remain. A 3.5 s
 clip books about 57 s, so a day is roughly **five clips**, shared with the operator's production
 station. When it is gone every Space answers with `You have exceeded your ZeroGPU quota`; the API
 records it, tries the backup Space once, and then either degrades or queues depending on the tier:
@@ -234,6 +295,18 @@ records it, tries the backup Space once, and then either degrades or queues depe
 | `auto` (default) | Returns the deterministic clip with `result.degraded: true` and `result.generative_fallback.code: "GPU_QUOTA_EXHAUSTED"`. Never a silent substitution. |
 | `generative` (strict) | Parks the job: `status: "queued"`, `waiting_for: "gpu_quota"`, `waiting_until: <ISO time>`, `poll_after_s: 60`. It is retried automatically when the wait expires, and fails with `GPU_QUOTA_EXHAUSTED` after `GPU_QUOTA_MAX_WAIT_S` (24 h). |
 | `still2motion` | Never touches a GPU. |
+
+`GET /v1/quota` returns the same numbers on their own, and every `202` from `/v1/generate` and
+`/v1/shots` carries a `quota` block, so a caller knows before it starts:
+
+```json
+{"exhausted": true, "remaining_s": 103.4, "daily_budget_s": 300, "anonymous_budget_s": 120,
+ "runs_used_today": 2, "exhausted_until_unix": 1797484680, "counted_from": "..."}
+```
+
+When `exhausted` is true, `tier=generative` is refused immediately with `503 GPU_QUOTA_EXHAUSTED` and the
+quota block in `details` — the request never reaches a Space. `tier=auto` still returns a clip: it skips
+the generative attempt entirely and renders deterministically.
 
 A refused call spends nothing, so a parked job does not consume the allowance it is waiting for.
 

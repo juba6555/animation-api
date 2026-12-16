@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.3.0 — 2026-12-16
+
+- **`POST /v1/shots`: a whole scene in one call.** One plate plus `prompts[]` (or per-shot `shots[]`),
+  a per-shot duration, one `tier`. Each shot is a normal job (inspectable, downloadable, durable); the
+  hand-off between shots is a frame pulled by ffmpeg on the CPU; the final stitch is ffmpeg too
+  (stream copy when the shots match, one re-encode when they do not). Max 8 shots.
+- A scene that runs out of GPU allowance mid-way **parks** (`waiting_for: "gpu_quota"`) and resumes at
+  the failed shot, reusing the shots already made instead of regenerating them.
+- **Quota is now visible before the work starts.** `GET /v1/quota`, plus a `quota` block in every `202`
+  from `/v1/generate` and `/v1/shots`: `exhausted`, `remaining_s`, `daily_budget_s` (300), `anonymous_budget_s`
+  (120), `runs_used_today`, `exhausted_until_unix`.
+- **Refuse early, never wait for a refusal.** When the allowance is spent, `tier=generative` is answered
+  `503 GPU_QUOTA_EXHAUSTED` with the quota block, without touching a Space; `tier=auto` skips the
+  generative attempt and renders deterministically.
+- The operator can declare the account's state (`GPU_QUOTA_EXHAUSTED_UNTIL`, `GPU_QUOTA_REMAINING_S`)
+  because HF exposes no quota API; the API then refuses up front instead of discovering the refusal.
+- 48 tests (4 new: a two-shot deterministic scene, the early refusal, the quota endpoint, the parked
+  strict job).
+
 ## v0.2.2 — 2026-12-16
 
 - **A finished job survives a restart.** The free host wipes `/data` on restart, so `GET /v1/jobs/{id}`

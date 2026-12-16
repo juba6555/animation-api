@@ -19,12 +19,13 @@ from .config import settings
 from .errors import APIError, ErrorCode
 from .logging_setup import configure_logging
 from .ratelimit import TokenBucketLimiter
-from . import frames, persist
+from . import frames, persist, scene
 from .render import generative, still2motion
 from .render.probe import ffmpeg_bin, ffprobe_bin
 from .runner import Runner
 from .schemas import (
     FrameRequest,
+    ShotsRequest,
     FrameResult,
     GenerateRequest,
     JobAccepted,
@@ -34,7 +35,7 @@ from .schemas import (
     WarmupResult,
 )
 from .store import JobStore, iso
-from .validate import normalize_request, store_upload
+from .validate import decode_base64_image, fetch_image_bytes, normalize_request, store_upload
 
 configure_logging(os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("api")
@@ -414,6 +415,15 @@ async def generate(body: GenerateRequest, request: Request):
             _frame_from_job, state, body_dict["from_job"], body_dict.get("from_timestamp_s")
         )
         body_dict["source_ref"] = f"{body_dict['from_job']}@{body_dict.get('from_timestamp_s', 'last')}"
+    quota_snapshot = scene.quota_snapshot(state.store, settings)
+    if quota_snapshot["exhausted"] and str(body_dict.get("tier") or "auto").lower() == "generative":
+        raise APIError(
+            ErrorCode.GPU_QUOTA_EXHAUSTED,
+            "the free ZeroGPU allowance is spent, so this job was refused before touching the GPU",
+            status=503,
+            details={"quota": quota_snapshot, "use_instead": "tier=auto (deterministic clip) or retry after the reset"},
+            retry_after=max(60, int(quota_snapshot["exhausted_until_unix"] - time.time())),
+        )
     params, image = await asyncio.to_thread(normalize_request, body_dict, settings)
     job = state.store.create("still2motion", params, request.state.request_id, idem)
     await asyncio.to_thread(store_upload, state.data_dir, job["id"], image)
@@ -429,6 +439,7 @@ async def generate(body: GenerateRequest, request: Request):
             "created_at": job["created_at"],
             "status_url": f"{base}/v1/jobs/{job['id']}",
             "video_url": None,
+            "quota": quota_snapshot,
             "request_id": request.state.request_id,
         },
         headers={"Location": f"{base}/v1/jobs/{job['id']}"},
@@ -625,6 +636,120 @@ async def limits(request: Request):
             "The generative quota is shared with the operator's production station: a run spent here is a run the station cannot use, and runs_remaining cannot see the station's runs.",
         ],
     }
+
+
+@app.get("/v1/quota")
+async def quota(request: Request):
+    """The shared GPU allowance as this service can see it, plus the operator-declared state."""
+    return scene.quota_snapshot(request.app.state.store, settings)
+
+
+@app.post("/v1/shots", status_code=202)
+async def shots(body: ShotsRequest, request: Request):
+    """A scene in one call: N prompts, one plate, chained on the CPU, stitched on the CPU."""
+    state = request.app.state
+    allowed, retry_after = state.limiter.allow(_client_key(request))
+    if not allowed:
+        raise APIError(
+            ErrorCode.RATE_LIMITED,
+            f"rate limit is {settings.rate_limit_per_hour} requests/hour per client",
+            status=429,
+            details={"limit_per_hour": settings.rate_limit_per_hour, "burst": settings.rate_limit_burst},
+            retry_after=retry_after,
+        )
+
+    tier = str(body.tier or "generative").lower()
+    if tier not in ("auto", "still2motion", "generative"):
+        raise APIError(ErrorCode.INVALID_INPUT, "tier must be auto, generative or still2motion", status=422, details={"field": "tier"})
+
+    shot_defs = [s.model_dump() for s in body.shots]
+    if not shot_defs and body.prompts:
+        shot_defs = [{"prompt": p} for p in body.prompts]
+    if not shot_defs and body.prompt:
+        shot_defs = [{"prompt": body.prompt}]
+    if not shot_defs:
+        raise APIError(ErrorCode.INVALID_INPUT, "send prompts[] or shots[]", status=422, details={"field": "prompts"})
+    if len(shot_defs) > scene.MAX_SHOTS:
+        raise APIError(
+            ErrorCode.INVALID_INPUT,
+            f"at most {scene.MAX_SHOTS} shots in one scene",
+            status=422,
+            details={"field": "shots", "max": scene.MAX_SHOTS},
+        )
+    for index, shot in enumerate(shot_defs):
+        duration = float(shot.get("duration_s") or body.duration_s)
+        if not (settings.min_duration_s <= duration <= settings.max_duration_s):
+            raise APIError(
+                ErrorCode.INVALID_INPUT,
+                f"shots[{index}].duration_s must be between {settings.min_duration_s} and {settings.max_duration_s}",
+                status=422,
+                details={"field": f"shots[{index}].duration_s"},
+            )
+        shot["duration_s"] = duration
+        if shot.get("seed") is None and body.seed is not None:
+            shot["seed"] = int(body.seed) + index
+
+    if sum([bool(body.image_url), bool(body.image_base64), bool(body.from_job)]) != 1:
+        raise APIError(
+            ErrorCode.IMAGE_REQUIRED,
+            "send exactly one of image_url, image_base64 or from_job",
+            status=422,
+            details={"field": "image_url"},
+        )
+
+    quota_snapshot = scene.quota_snapshot(state.store, settings)
+    if quota_snapshot["exhausted"] and tier == "generative":
+        raise APIError(
+            ErrorCode.GPU_QUOTA_EXHAUSTED,
+            "the free ZeroGPU allowance is spent, so this scene was refused before touching the GPU",
+            status=503,
+            details={"quota": quota_snapshot, "use_instead": "tier=still2motion (CPU, no quota) or retry after the reset"},
+            retry_after=max(60, int(quota_snapshot["exhausted_until_unix"] - time.time())),
+        )
+
+    if body.from_job:
+        image = await asyncio.to_thread(_frame_from_job, state, body.from_job, body.from_timestamp_s)
+        source, source_ref = "frame", f"{body.from_job}@{body.from_timestamp_s or 'last'}"
+    elif body.image_url:
+        image = await asyncio.to_thread(fetch_image_bytes, body.image_url, settings)
+        source, source_ref = "url", body.image_url[:300]
+    else:
+        image = await asyncio.to_thread(decode_base64_image, body.image_base64, settings)
+        source, source_ref = "base64", ""
+
+    params = {
+        "kind": "scene",
+        "shots": shot_defs,
+        "duration_s": body.duration_s,
+        "tier": tier,
+        "fps": body.fps,
+        "width": body.width,
+        "height": body.height,
+        "motion": body.motion,
+        "seed": body.seed,
+        "prompt": body.prompt,
+        "stitch": bool(body.stitch),
+        "source": source,
+        "source_ref": source_ref,
+    }
+    job = state.store.create("scene", params, request.state.request_id)
+    await asyncio.to_thread(store_upload, state.data_dir, job["id"], image)
+    await state.runner.submit(job["id"])
+    base = _base_url(request)
+    return JSONResponse(
+        status_code=202,
+        content={
+            "job_id": job["id"],
+            "status": "queued",
+            "kind": "scene",
+            "shot_count": len(shot_defs),
+            "status_url": f"{base}/v1/jobs/{job['id']}",
+            "video_url": None,
+            "quota": quota_snapshot,
+            "request_id": request.state.request_id,
+        },
+        headers={"Location": f"{base}/v1/jobs/{job['id']}"},
+    )
 
 
 @app.post("/v1/warmup", response_model=WarmupResult)

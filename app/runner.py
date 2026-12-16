@@ -6,12 +6,13 @@ import threading
 import time
 from typing import Any, Dict, Optional
 
-from . import persist
+from . import frames, persist, scene
 from .config import Settings
 from .errors import ErrorCode
 from .render import generative, still2motion
 from .render.probe import probe_video
 from .store import JobStore
+from .validate import store_upload
 
 logger = logging.getLogger("runner")
 
@@ -77,6 +78,124 @@ class Runner:
             finally:
                 self._queue.task_done()
 
+    def _execute_scene(self, job_id: str, job: Dict[str, Any]) -> None:
+        """N shots in one job: each shot is a normal job, the hand-off and the stitch are CPU only."""
+        data_dir = self.settings.data_dir
+        upload = os.path.join(data_dir, "uploads", f"{job_id}.img")
+        out_path = os.path.join(data_dir, "videos", f"{job_id}.mp4")
+        params = job["params"]
+        shots = params.get("shots") or []
+        started = time.time()
+        deadline = started + self.settings.scene_timeout_s
+        if not os.path.exists(upload):
+            self.store.update(job_id, status="failed", error={"code": ErrorCode.INTERNAL, "message": "plate missing"})
+            self._persist(job_id)
+            return
+        with open(upload, "rb") as fh:
+            image_bytes = fh.read()
+
+        done_ids = list(params.get("shot_jobs") or [])
+        clips: list = []
+        made: list = []
+        for index, shot in enumerate(shots):
+            if time.time() > deadline:
+                self.store.update(
+                    job_id,
+                    status="failed",
+                    error={"code": ErrorCode.TIMEOUT, "message": f"scene exceeded {self.settings.scene_timeout_s}s", "shot_index": index},
+                )
+                self._persist(job_id)
+                return
+            child = None
+            if index < len(done_ids):
+                candidate = self.store.get(done_ids[index])
+                if candidate and candidate["status"] == "succeeded":
+                    path = os.path.join(data_dir, "videos", f"{candidate['id']}.mp4")
+                    if os.path.exists(path):
+                        child = candidate
+            if child is None:
+                child_params = {k: v for k, v in params.items() if k not in ("shots", "shot_jobs", "kind")}
+                child_params.update({k: v for k, v in (shot or {}).items() if v is not None})
+                child_params["kind"] = "shot"
+                child_params["scene_job"] = job_id
+                child_params["shot_index"] = index
+                child = self.store.create("still2motion", child_params, job["request_id"])
+                store_upload(data_dir, child["id"], image_bytes)
+                self._execute(child["id"])
+                child = self.store.get(child["id"])
+                if not child or child["status"] != "succeeded":
+                    if child and child.get("waiting_for"):
+                        # the GPU allowance is gone: park the whole scene, it resumes at this shot
+                        self.store.update(job_id, params={**params, "shot_jobs": done_ids})
+                        self.store.mark_waiting(
+                            job_id,
+                            "gpu_quota",
+                            float(child.get("waiting_until_ts") or (time.time() + self.settings.gpu_quota_retry_s)),
+                        )
+                        return
+                    error = dict((child or {}).get("error") or {"code": ErrorCode.INTERNAL, "message": "shot failed"})
+                    error["shot_index"] = index
+                    error["shots_done"] = done_ids
+                    self.store.update(job_id, status="failed", error=error)
+                    self._persist(job_id)
+                    return
+                done_ids.append(child["id"])
+                params = {**params, "shot_jobs": done_ids}
+                self.store.update(job_id, params=params)
+            clip_path = os.path.join(data_dir, "videos", f"{child['id']}.mp4")
+            clips.append(clip_path)
+            result = child.get("result") or {}
+            made.append(
+                {
+                    "index": index,
+                    "job_id": child["id"],
+                    "prompt": child["params"].get("prompt"),
+                    "duration_s": result.get("duration_s"),
+                    "bytes": result.get("bytes"),
+                    "tier": result.get("tier"),
+                    "space": result.get("space"),
+                    "video_url": None,
+                }
+            )
+            if index + 1 < len(shots):
+                try:
+                    image_bytes = frames.extract_frame(clip_path, None)
+                except Exception:  # noqa: BLE001 - keep the scene alive on the plate instead
+                    logger.warning("hand-off frame failed", extra={"job_id": job_id, "error_code": "FRAME_FAILED"})
+
+        if not clips:
+            self.store.update(job_id, status="failed", error={"code": ErrorCode.INTERNAL, "message": "scene had no shots"})
+            self._persist(job_id)
+            return
+        stitch = bool(params.get("stitch", True))
+        if len(clips) == 1:
+            import shutil
+
+            shutil.copyfile(clips[0], out_path)
+            mode = "single"
+        elif stitch:
+            mode = scene.concat_clips(clips, out_path).get("mode", "copy")
+        else:
+            import shutil
+
+            shutil.copyfile(clips[0], out_path)
+            mode = "first_shot_only"
+        info = probe_video(out_path)
+        info.update(
+            {
+                "kind": "scene",
+                "shot_count": len(made),
+                "shots": made,
+                "stitch": mode,
+                "tier": made[0].get("tier") if made else None,
+                "elapsed_ms": int((time.time() - started) * 1000),
+                "quota": scene.quota_snapshot(self.store, self.settings),
+            }
+        )
+        info.pop("path", None)
+        self.store.update(job_id, status="succeeded", result=info)
+        self._persist(job_id)
+
     def _persist(self, job_id: str) -> None:
         """Write the finished job (and its clip) to durable storage, off the worker thread."""
         def run() -> None:
@@ -111,6 +230,9 @@ class Runner:
         if not job or job["status"] != "running":
             return
         params = job["params"]
+        if params.get("kind") == "scene":
+            self._execute_scene(job_id, job)
+            return
         upload = os.path.join(self.settings.data_dir, "uploads", f"{job_id}.img")
         out_path = os.path.join(self.settings.data_dir, "videos", f"{job_id}.mp4")
         deadline = time.time() + self.settings.render_timeout_s

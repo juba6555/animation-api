@@ -284,33 +284,23 @@ def test_limits_reports_gpu_runs_not_seconds(client):
     assert after["runs_remaining"] <= gen["runs_remaining"]
 
 
-def test_quota_blocked_strict_job_waits_without_spending_a_run(client, png_b64, monkeypatch):
-    """tier=generative parks the job until the allowance resets instead of quietly degrading."""
+def test_strict_generative_job_parks_when_the_space_refuses(client, png_b64, monkeypatch):
+    """A job accepted while the allowance looked fine, then refused by the Space, waits instead of degrading."""
     import app.main as main_module
     from app.render import generative
 
     monkeypatch.setenv("GENERATIVE_ENABLED", "true")
-    monkeypatch.setattr(generative, "quota_blocked", lambda: True)
-    monkeypatch.setattr(
-        generative,
-        "quota_status",
-        lambda: {
-            "blocked": True,
-            "blocked_until_unix": 0,
-            "last_message": "You have exceeded your ZeroGPU quota.",
-            "last_refusal_unix": 0,
-            "cycle_hint_s": 86400,
-        },
-    )
+    monkeypatch.setattr(generative, "quota_blocked", lambda: False)
 
-    def must_not_call(*args, **kwargs):
-        raise AssertionError("generative.generate must not run while the quota is blocked")
+    def refuse(*args, **kwargs):
+        raise generative.QuotaExhausted("You have exceeded your ZeroGPU quota.")
 
-    monkeypatch.setattr(generative, "generate", must_not_call)
+    monkeypatch.setattr(generative, "generate", refuse)
     store = main_module.app.state.store
     before = store.count_gpu_runs_since(0)
 
     resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "generative", **FAST})
+    assert resp.status_code == 202, resp.text
     job_id = resp.json()["job_id"]
     deadline = time.time() + 30
     job = None
@@ -442,3 +432,60 @@ def test_persist_disabled_by_default_in_tests():
 
     assert persist.enabled() is False
     assert persist.load_job("job_whatever") is None
+
+
+def test_shots_scene_chains_and_stitches(client, png_b64):
+    """Two shots in one call, deterministic tier: chained by frames, stitched on the CPU."""
+    resp = client.post(
+        "/v1/shots",
+        json={
+            "image_base64": png_b64,
+            "prompts": ["he looks up", "he turns away"],
+            "duration_s": 1,
+            "tier": "still2motion",
+            "width": 128,
+            "height": 128,
+            "fps": 12,
+            "seed": 41,
+        },
+    )
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["kind"] == "scene" and body["shot_count"] == 2
+    job = wait_for_job(client, body["job_id"], timeout=180)
+    assert job["status"] == "succeeded", job
+    result = job["result"]
+    assert result["kind"] == "scene"
+    assert result["shot_count"] == 2
+    assert len(result["shots"]) == 2
+    assert result["shots"][0]["job_id"] != result["shots"][1]["job_id"]
+    assert result["stitch"] in ("copy", "reencode")
+    assert result["bytes"] > 1000
+    assert result["duration_s"] > 1.5
+    assert "quota" in result and "remaining_s" in result["quota"]
+
+
+def test_shots_refuses_generative_when_quota_is_spent(client, png_b64, monkeypatch):
+    from app.render import generative
+
+    monkeypatch.setattr(generative, "quota_blocked", lambda: True)
+    monkeypatch.setattr(
+        generative,
+        "quota_status",
+        lambda: {"blocked": True, "blocked_until_unix": int(time.time()) + 3600, "declared_exhausted_until_unix": int(time.time()) + 3600, "last_message": "daily limit reached"},
+    )
+    resp = client.post(
+        "/v1/shots",
+        json={"image_base64": png_b64, "prompts": ["a"], "duration_s": 1, "tier": "generative"},
+    )
+    assert resp.status_code == 503, resp.text
+    err = resp.json()["error"]
+    assert err["code"] == "GPU_QUOTA_EXHAUSTED"
+    assert err["details"]["quota"]["exhausted"] is True
+    assert "remaining_s" in err["details"]["quota"]
+
+
+def test_quota_endpoint(client):
+    body = client.get("/v1/quota").json()
+    for key in ("exhausted", "remaining_s", "daily_budget_s", "anonymous_budget_s", "runs_used_today", "counted_from"):
+        assert key in body

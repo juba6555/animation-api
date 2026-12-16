@@ -96,17 +96,32 @@ def is_quota_error(message: Any) -> bool:
     ) or "exceeded your zerogpu quota" in text
 
 
+def _declared_exhausted_until() -> float:
+    """The operator can declare the allowance spent until a timestamp (HF exposes no quota API)."""
+    raw = os.getenv("GPU_QUOTA_EXHAUSTED_UNTIL", "").strip()
+    if not raw:
+        return 0.0
+    try:
+        from datetime import datetime
+
+        return datetime.fromisoformat(raw).timestamp()
+    except ValueError:
+        return 0.0
+
+
 def quota_blocked() -> bool:
     with _state_lock:
-        return time.time() < _quota_blocked_until
+        return time.time() < max(_quota_blocked_until, _declared_exhausted_until())
 
 
 def quota_status() -> Dict[str, Any]:
     with _state_lock:
         now = time.time()
+        declared = _declared_exhausted_until()
         return {
-            "blocked": now < _quota_blocked_until,
-            "blocked_until_unix": int(_quota_blocked_until),
+            "blocked": now < max(_quota_blocked_until, declared),
+            "blocked_until_unix": int(max(_quota_blocked_until, declared)),
+            "declared_exhausted_until_unix": int(declared),
             "last_message": _last_quota_message,
             "last_refusal_unix": int(_last_quota_at),
             "cycle_hint_s": _QUOTA_CYCLE_SECONDS,

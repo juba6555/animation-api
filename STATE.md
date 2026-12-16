@@ -4,6 +4,11 @@ _Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET
 
 ## Current status
 
+Silent-failure guard, 2026-12-16 (v0.3.4):
+- `/health` publishes `persist` (attempts, failures_today, consecutive_failures, last_ok, last_error)
+  and `alerts.persist_degraded` (true at 3 consecutive failures or 3 in a day). Failures log at ERROR
+  with the Hub's body. Lesson from v0.2.2-v0.3.3: durability failed silently for a day.
+
 Stability + durability, 2026-12-16 (v0.3.3):
 - Found in Render's log: `persist commit refused, status 400` since v0.2.2 — the Hub rejects binary
   files in a JSON commit, so clips never landed and the record failed with them. Clips are now stored
@@ -64,7 +69,7 @@ Real Space call, 2026-12-16 (v0.2.0):
   `QuotaExhausted` -> backup Space tried once -> `auto` degrades with `GPU_QUOTA_EXHAUSTED`, strict
   `generative` parks the job (`waiting_for: gpu_quota`) and the requeue loop retries it.
 
-**v0.3.3.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.3.4.** Public base URL: https://animation-api-07sq.onrender.com
 
 Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
 - Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest

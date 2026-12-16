@@ -12,6 +12,8 @@ import base64
 import json
 import logging
 import os
+import threading
+import time
 from typing import Any, Dict, Optional
 
 import httpx
@@ -22,6 +24,47 @@ DEFAULT_REPO = "Juba6555/animation-api-jobs"
 MAX_VIDEO_BYTES = 8 * 1024 * 1024
 TIMEOUT_S = 30.0
 KEEP_FIELDS = ("id", "status", "tier", "created_at", "updated_at", "request_id", "params", "result", "error")
+
+# A silent failure here is what let durability rot from v0.2.2 to v0.3.3 without anyone noticing, so
+# every attempt is counted and every failure is logged at ERROR, and /health publishes the state.
+_stats_lock = threading.Lock()
+_stats: Dict[str, Any] = {
+    "attempts": 0,
+    "failures": 0,
+    "consecutive_failures": 0,
+    "last_attempt_at": None,
+    "last_ok": None,
+    "last_error": None,
+    "failures_today": 0,
+    "day": None,
+}
+
+
+def _note(ok: bool, error: Optional[str] = None) -> None:
+    now = time.time()
+    day = time.strftime("%Y-%m-%d", time.gmtime(now))
+    with _stats_lock:
+        if _stats["day"] != day:
+            _stats["day"] = day
+            _stats["failures_today"] = 0
+        _stats["attempts"] += 1
+        _stats["last_attempt_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+        _stats["last_ok"] = bool(ok)
+        if ok:
+            _stats["consecutive_failures"] = 0
+        else:
+            _stats["failures"] += 1
+            _stats["failures_today"] += 1
+            _stats["consecutive_failures"] += 1
+            _stats["last_error"] = (error or "")[:300]
+
+
+def stats() -> Dict[str, Any]:
+    with _stats_lock:
+        out = dict(_stats)
+    out["enabled"] = enabled()
+    out["repo"] = _repo()
+    return out
 
 
 def enabled() -> bool:
@@ -51,6 +94,18 @@ def save_job(job: Dict[str, Any], video_path: Optional[str] = None) -> bool:
     """Commit the job record (and its clip) to the Hub. Returns True when the commit landed."""
     if not enabled() or not job.get("id"):
         return False
+    try:
+        return _commit(job, video_path)
+    except Exception as exc:  # noqa: BLE001 - durability must never break a render
+        logger.error(
+            "persist raised",
+            extra={"error_code": "PERSIST_FAILED", "job_id": job.get("id"), "error": str(exc)[:200]},
+        )
+        _note(False, f"{type(exc).__name__}: {exc}")
+        return False
+
+
+def _commit(job: Dict[str, Any], video_path: Optional[str]) -> bool:
     files = [
         {
             "path": f"jobs/{job['id']}.json",
@@ -77,11 +132,21 @@ def save_job(job: Dict[str, Any], video_path: Optional[str] = None) -> bool:
                 json=payload,
             )
         if resp.status_code >= 400:
-            logger.warning("persist commit refused", extra={"error_code": "PERSIST_FAILED", "status": resp.status_code})
+            body = (resp.text or "")[:200]
+            logger.error(
+                "persist commit refused",
+                extra={"error_code": "PERSIST_FAILED", "status": resp.status_code, "job_id": job.get("id"), "body": body},
+            )
+            _note(False, f"HTTP {resp.status_code}: {body}")
             return False
+        _note(True)
         return True
-    except Exception:  # noqa: BLE001 - durability must never break a render
-        logger.warning("persist commit failed", extra={"error_code": "PERSIST_FAILED"})
+    except Exception as exc:  # noqa: BLE001 - durability must never break a render
+        logger.error(
+            "persist commit failed",
+            extra={"error_code": "PERSIST_FAILED", "job_id": job.get("id"), "error": str(exc)[:200]},
+        )
+        _note(False, f"{type(exc).__name__}: {exc}")
         return False
 
 

@@ -339,7 +339,20 @@ code,pre{{background:#f4f4f5;border-radius:6px}}pre{{padding:14px;overflow:auto}
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "version": settings.version, "uptime_s": int(time.time() - STARTED_AT)}
+    """Liveness plus the one thing that can rot silently: durable job records."""
+    persist_state = persist.stats()
+    return {
+        "status": "ok",
+        "version": settings.version,
+        "uptime_s": int(time.time() - STARTED_AT),
+        "persist": persist_state,
+        "alerts": {
+            "persist_degraded": bool(
+                persist_state.get("enabled")
+                and (persist_state.get("consecutive_failures", 0) >= 3 or persist_state.get("failures_today", 0) >= 3)
+            )
+        },
+    }
 
 
 @app.get("/ready")

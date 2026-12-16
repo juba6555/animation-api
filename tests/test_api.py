@@ -582,3 +582,25 @@ def test_shots_refuses_multi_shot_scenes_on_the_free_host(client, png_b64, monke
         json={"image_base64": png_b64, "prompts": ["a"], "duration_s": 1, "tier": "still2motion", "width": 128, "height": 128, "fps": 12, "output_width": 0, "output_height": 0},
     )
     assert ok.status_code == 202, ok.text
+
+
+def test_health_reports_persist_state_and_raises_an_alert(client, monkeypatch):
+    """A silent durability failure is exactly what went unnoticed for a day: /health must show it."""
+    from app import persist
+
+    body = client.get("/health").json()
+    assert "persist" in body
+    for key in ("attempts", "failures_today", "consecutive_failures", "last_ok", "enabled"):
+        assert key in body["persist"]
+    assert body["alerts"]["persist_degraded"] is False  # persistence is off in tests, nothing to degrade
+
+    # three consecutive failures must raise the alert flag
+    monkeypatch.setattr(persist, "enabled", lambda: True)
+    for _ in range(3):
+        persist._note(False, "HTTP 400: rejected")
+    body = client.get("/health").json()
+    assert body["persist"]["consecutive_failures"] >= 3
+    assert body["alerts"]["persist_degraded"] is True
+    assert body["persist"]["last_error"]
+    persist._note(True)  # a success clears the streak
+    assert client.get("/health").json()["persist"]["consecutive_failures"] == 0

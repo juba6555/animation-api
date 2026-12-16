@@ -93,7 +93,7 @@ fails. `/v1/models` and `/v1/limits` say all of this in machine-readable form.
 
 | Endpoint | Method | What it does |
 |---|---|---|
-| `/health` | GET | Process alive. Returns version and uptime. Always 200 while the app runs. |
+| `/health` | GET | Process alive, plus a `persist` block (durable-record attempts, failures today, consecutive failures, last error) and `alerts.persist_degraded`. Always 200 while the app runs. |
 | `/ready` | GET | ffmpeg and ffprobe present, disk above the floor, renderer self-test passed. 200 or 503 with `problems[]`. |
 | `/v1/generate` | POST | Accepts the job, returns `202` with `job_id` and `status_url`. `202` is not "done": poll. |
 | `/v1/jobs/{job_id}` | GET | Job state: `queued`, `running`, `succeeded`, `failed`, `canceled`, plus `result` or `error`. |

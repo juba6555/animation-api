@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.4 — 2026-12-16
+
+- **No more silent durability failures.** `/health` now carries a `persist` block (attempts, failures
+  today, consecutive failures, `last_ok`, `last_error`, repo) and an `alerts.persist_degraded` flag that
+  trips at three consecutive failures or three in a day. Every failed commit logs at **ERROR** with the
+  Hub's response body, which is what was missing when this broke in v0.2.2 and stayed broken.
+- 53 tests (1 new: the health block and the alert flag).
+
 ## v0.3.3 — 2026-12-16
 
 - **Durability was silently broken since v0.2.2.** The Hub rejects binary files in a JSON commit

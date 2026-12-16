@@ -1,24 +1,26 @@
-"""Vendored from the Kemet station. SOURCE: the file the operator attached on 2026-12-16 21:25 EET,
-saved as /downloads/animate25d-c89fec81.py, md5 a1eb95c832823a47e4cdc8f308ef5e94, 89,991 bytes. Its own
-docstring (line 2) calls itself "v52"; that number is the file's, not ours. When the station sends the
-next file, its md5 is the version, not the docstring.
-
-FOUR local changes, each marked "LOCAL PATCH" where it sits:
- 1. --res WxH        render size. Why: 1080x1920 peaks at 553 MB for the whole process tree (renderer +
-                     ffmpeg) and the free instance has 512 MB, so the API renders at 720x1280 (367 MB).
- 2. --out-res WxH    one lanczos scale inside the same ffmpeg pass. Why: scaling afterwards would be a
-                     second decode, a second encode and a second process on a host with neither RAM nor
-                     CPU to spare.
- 3. --depth-only     compute and cache the depth map, then exit. Why: loading the 99 MB onnx model is
-                     the memory peak (322 MB), so it runs in its own process, never beside the render
-                     buffers.
- 4. ANIMATE_MODELS_DIR  models directory from the environment (default ./models beside this file).
-                     Why: the image bakes the models into /app/models at build time; the free host has
-                     an ephemeral disk, so a runtime download would be lost and would race a render.
-Nothing else is changed.
-"""
 #!/usr/bin/env python3
-"""Kemet 2.5D talking-still renderer v52 (light direction measured from the plate) (ep13 candidate: v43 light + dialogue) (numpy + OpenCV + onnxruntime + ffmpeg; all free/local).
+# LOCAL PATCHES (added by the API's maintenance agent on top of the station's v51). The station's file
+# is /downloads/animate25d-725e8eec.py, md5 b1f8643d6493fac2f02a16d8540b37c5, 103,979 bytes; after the
+# four changes below this copy hashes to the value in VERSION beside it. FOUR changes, each marked
+# "LOCAL PATCH" where it sits:
+#  1. --res WxH            render size. Why: 1080x1920 peaks at 553 MB for the whole process tree
+#                          (renderer + ffmpeg) and the free instance has 512 MB, so the API renders at
+#                          720x1280 and scales up in the same encode.
+#  2. --out-res WxH        one lanczos scale inside the same ffmpeg pass. Why: scaling afterwards would be
+#                          a second decode, a second encode and a second process on a host with neither
+#                          RAM nor CPU to spare.
+#  3. --depth-only         compute and cache the depth map, then exit. Why: loading the 99 MB onnx model
+#                          is the memory peak (322 MB), so it runs in its own process, never beside the
+#                          render buffers.
+#  4. ANIMATE_MODELS_DIR   models directory from the environment (default ./models beside this file).
+#                          Why: the image bakes the models into /app/models at build time; the free host
+#                          has an ephemeral disk, so a runtime download would be lost and would race a
+#                          render.
+# Nothing else is changed: the station's v51 differential gate (--verify, automatic with --dolly) is
+# untouched and still decides whether a plate can carry the move.
+# animate25d.py - version v51 - same version as animate25d_v51.py; md5 of this build in ./VERSION
+# (a file cannot contain its own hash, so the hash lives in VERSION next to it; the version number here is canonical)
+"""Kemet 2.5D talking-still renderer v51 (light direction measured from the plate) (ep13 candidate: v43 light + dialogue) (numpy + OpenCV + onnxruntime + ffmpeg; all free/local).
   v43: --light. A light with a direction instead of a per-surface gain: one smooth ramp across the frame, warm on the
       side it comes from and cool in the shadow, applied as a precomputed per-channel gain map. This is what the v39
       note asked for after the surface-weighted firelight failed to read. amp 0.16 is the recommended value (measured
@@ -107,7 +109,7 @@ Config keys use ORIGINAL image pixel coordinates. See USAGE.md."""
 import subprocess, wave, argparse, json, os, sys, urllib.request, base64, math, numpy as np, cv2
 W, H, FPS = 1080, 1920, 30
 HERE = os.path.dirname(os.path.abspath(__file__))
-_MODELS = os.environ.get('ANIMATE_MODELS_DIR') or os.path.join(HERE, 'models')   # LOCAL PATCH: models baked into the image
+_MODELS = os.environ.get('ANIMATE_MODELS_DIR') or os.path.join(HERE, 'models')   # LOCAL PATCH 4: models baked into the image
 MODEL = os.path.join(_MODELS, 'depth_small.onnx')
 MODEL_URL = 'https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx'
 THOTH = dict(
@@ -497,7 +499,7 @@ def _face_ctx(S, C, s, mode, ow, oh, sw, sh, faceless=False):
                     dark = (lum_ < 0.62*np.median(lum_)).astype(np.uint8)
                     if dark.any():
                         ok = (gold == 0) & (lum_ > 0.9*np.median(lum_))
-                        sk = np.median(patch[ok], axis=0) if ok.any() else np.median(patch.reshape(-1,3), axis=0)   # v52: axis=0 on (h,w,3) returns (w,3) and crashes when every pixel reads gold/dark
+                        sk = np.median(patch[ok], axis=0) if ok.any() else np.median(patch.reshape(-1,3), axis=0)   # fix: axis=0 on (h,w,3) returns (w,3) and crashes when every pixel reads gold/dark
                         patch[dark == 1] = sk.astype(np.uint8)
                 if gold.any():
                     # de-gold instead of inpaint: keep the trim's own texture, repaint it in the face's skin hue and shade it down
@@ -630,6 +632,172 @@ def _face_patch(S, ctx, o, bl, br, gz_xy, wd_i, mv=None, slow=0.5):
         roif = cv2.remap(roif, xx, (yy - (dyb + (dyh-dyb)*wt)).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     return np.clip(roif, 0, 255).astype(np.uint8)
 
+
+def verify_motion_depth_features(mp4, depth_map, thr=0.30, mratio_thr=1.03):
+    """Diagnostic only (feature tracks). The gate is verify_station() below - the station's definition."""
+    """v49: does the pixel motion follow the depth map, or is it just a flat zoom?
+    Tracks features between the first and last frame, takes the radial component (the part a forward
+    move produces), and correlates it with the depth under each feature. A flat zoom gives ~0; a real
+    dolly gives a high positive number. Returns the correlation (None if it could not measure)."""
+    cap = cv2.VideoCapture(mp4)
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    ok, f0 = cap.read()
+    cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, n - 1)); ok2, f1 = cap.read()
+    cap.release()
+    if not (ok and ok2):
+        print('verify: could not read the clip back'); return None
+    g0 = cv2.cvtColor(f0, cv2.COLOR_BGR2GRAY); g1 = cv2.cvtColor(f1, cv2.COLOR_BGR2GRAY)
+    Hh, Ww = g0.shape
+    p0 = cv2.goodFeaturesToTrack(g0, maxCorners=4000, qualityLevel=0.01, minDistance=10, blockSize=7)
+    if p0 is None or len(p0) < 40:
+        print('verify: too few features to measure'); return None
+    crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 40, 0.01)
+    p1, st, _ = cv2.calcOpticalFlowPyrLK(g0, g1, p0, None, winSize=(31, 31), maxLevel=4, criteria=crit)
+    p0b, st2, _ = cv2.calcOpticalFlowPyrLK(g1, g0, p1, None, winSize=(31, 31), maxLevel=4, criteria=crit)
+    p0 = p0.reshape(-1, 2); p1 = p1.reshape(-1, 2)
+    okp = st.reshape(-1).astype(bool) & st2.reshape(-1).astype(bool)
+    okp &= np.linalg.norm(p0b.reshape(-1, 2) - p0, axis=1) < 1.0
+    c = np.array([Ww / 2.0, Hh / 2.0]); v = p0 - c; r = np.linalg.norm(v, axis=1)
+    u = v / np.maximum(r, 1e-6)[:, None]
+    mag = 1.0 + ((p1 - p0) * u).sum(axis=1) / np.maximum(r, 1e-6)
+    d = cv2.resize(np.asarray(depth_map, np.float32), (Ww, Hh), interpolation=cv2.INTER_LINEAR)
+    dp = d[np.clip(p0[:, 1].astype(int), 0, Hh - 1), np.clip(p0[:, 0].astype(int), 0, Ww - 1)]
+    sel = okp & (r > 100) & (np.abs(mag - 1.0) < 0.5)
+    if int(sel.sum()) < 40:
+        print('verify: too few usable tracks to measure'); return None
+    mm = mag[sel]; dd = dp[sel]
+    corr = float(np.corrcoef(mm, dd)[0, 1]) if (mm.std() > 1e-7 and dd.std() > 1e-7) else 0.0
+    lo, hi = np.percentile(dd, [10, 90])
+    near = dd >= hi; far = dd <= lo
+    dr = ((p1 - p0) * u).sum(axis=1)[sel]
+    # v49: ratios of MAGNIFICATION, not of |m-1|. Dividing by a nearly-zero far motion makes the number
+    # explode on a shot that barely moves; the magnification ratio stays stable.
+    m_near = float(np.median(mm[near])) if near.sum() >= 10 else float('nan')
+    m_far = float(np.median(mm[far])) if far.sum() >= 10 else float('nan')
+    mratio = m_near / m_far if (m_far == m_far and m_far) else float('nan')
+    d_near = float(np.median(dr[near])) if near.sum() >= 10 else float('nan')
+    d_far = float(np.median(dr[far])) if far.sum() >= 10 else float('nan')
+    dratio = d_near / d_far if (d_far == d_far and abs(d_far) > 1e-6) else float('nan')
+    print(f'verify: motion-depth correlation {corr:+.3f}   magnification near {m_near:.3f} / far {m_far:.3f} '
+          f'= {mratio:.3f}x   radial near {d_near:+.1f}px / far {d_far:+.1f}px = {dratio:.2f}x   '
+          f'({int(sel.sum())} tracks)')
+    # v49: correlation alone is not enough. A frame-filling close-up keeps a small but consistent depth
+    # gradient, so it correlates well while the move is still a zoom. The differential magnification is
+    # what catches it: parallax needs the near decile to magnify at least 3% more than the far decile.
+    # v49: the gate samples the first and the last frame on purpose - that is the whole move. A fixed
+    # 25/50/75 grid would dilute the ratio (it is 1.00 at the start and grows), and would fail a good
+    # dolly. What a non-linear or reversing move needs is a monotonicity check, which is what this is.
+    mono = ''
+    if n >= 8:
+        _fr = [int(round(f * (n - 1))) for f in (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)]
+        cap = cv2.VideoCapture(mp4)
+        series = []
+        for j, fi in enumerate(_fr):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, fi); okj, fj = cap.read()
+            if not okj:
+                series = []; break
+            gj = cv2.cvtColor(fj, cv2.COLOR_BGR2GRAY)
+            pj, stj, _ = cv2.calcOpticalFlowPyrLK(g0, gj, p0.reshape(-1, 1, 2).astype(np.float32), None,
+                                                 winSize=(31, 31), maxLevel=4,
+                                                 criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
+            pj = pj.reshape(-1, 2); okj2 = stj.reshape(-1).astype(bool) & okp
+            mj = 1.0 + ((pj - p0) * u).sum(axis=1) / np.maximum(r, 1e-6)
+            series.append(float(np.median(mj[okj2 & (r > 100)])) if int((okj2 & (r > 100)).sum()) > 30 else float('nan'))
+        cap.release()
+        if len(series) == 6 and all(v == v for v in series):
+            _d = np.diff(series)
+            rev = int(((_d < -0.002).sum()))
+            mono = ('monotonic ' + ('out' if series[-1] >= series[0] else 'in') if rev == 0
+                    else f'NOT monotonic ({rev} reversing step(s))')
+            print('verify: magnification over the clip ' + ' '.join(f'{v:.3f}' for v in series) + f'  -> {mono}')
+    flat = (corr < thr) or not (mratio == mratio and mratio >= mratio_thr) or mono.startswith('NOT')
+    print(f'  gate: correlation >= {thr:.2f} and magnification ratio >= {mratio_thr:.3f}x -> '
+          + ('PASS (real parallax)' if not flat else 'FLAT SHOT'))
+    if flat:
+        print('WARNING: FLAT SHOT - the pixels move like a plain zoom, not with the depth map. '
+              'This plate has little depth separation (a frame-filling close-up, or a flat/night plate); '
+              'use a plain push here, or a generative move if the shot needs real parallax.')
+    return corr, mratio, (not flat)
+
+
+def _gate_frame(clip, t, w=270, h=480):
+    for tt in (t, max(0.0, t - 0.25), max(0.0, t - 0.6), 0.0):     # v51: a short clip can seek past its own end
+        raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', '%.3f' % tt, '-i', clip,
+                                       '-frames:v', '1', '-vf', 'scale=%d:%d' % (w, h),
+                                       '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])
+        if len(raw) == w * h:
+            return np.frombuffer(raw, np.uint8).reshape(h, w)
+    raise RuntimeError('could not read a frame at %.2fs from %s' % (t, clip))
+
+
+def _gate_depth(plate, shape):
+    d = get_depth(plate, (shape[1], shape[0])) if not os.path.exists(os.path.splitext(plate)[0] + '.depth.npy') \
+        else np.load(os.path.splitext(plate)[0] + '.depth.npy')
+    d = np.nan_to_num(np.asarray(d, np.float32), nan=0.0)
+    d = cv2.resize(d, (shape[1], shape[0]), interpolation=cv2.INTER_CUBIC)
+    lo, hi = np.percentile(d, 1), np.percentile(d, 99)
+    return np.clip((d - lo) / (hi - lo + 1e-6), 0, 1)
+
+
+def verify_station(clip, plate, thr=0.30):
+    """v50: the station's production gate, implemented literally (dolly_gate.py, 2026-12-16).
+    Dense Farneback flow between the first frame and (duration - 0.08 s) at 270x480, one comparison of the
+    total displacement; depth clipped at the 1st/99th percentile and scaled to 0..1; near = depth >= p75,
+    far = depth <= p25; correlation is Pearson over EVERY PIXEL of flow magnitude against that depth.
+    Correlation >= 0.30 is the gate; the near/far ratio is reported for information only."""
+    try:
+        dur = float(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+                                             '-of', 'csv=p=0', clip]).decode().strip())
+        f0 = _gate_frame(clip, 0.0)
+        f1 = _gate_frame(clip, max(0.0, dur - 0.08))
+    except Exception as exc:
+        print('verify: STATION GATE ERROR %s' % exc)
+        return None
+    flow = cv2.calcOpticalFlowFarneback(f0, f1, None, 0.5, 3, 15, 3, 5, 1.2, 0)
+    mag = np.sqrt((flow ** 2).sum(axis=2))
+    dep = _gate_depth(plate, f0.shape)
+    near = float(mag[dep >= np.percentile(dep, 75)].mean())
+    far = float(mag[dep <= np.percentile(dep, 25)].mean())
+    corr = float(np.corrcoef(mag.ravel(), dep.ravel())[0, 1])
+    ok = corr >= thr
+    print('verify: STATION GATE  corr(flow,depth) %+.3f  near/far %.2f  mean flow %.2f px  threshold %.2f  -> %s'
+          % (corr, near / max(far, 1e-3), float(mag.mean()), thr, 'PASS' if ok else 'FAIL'))
+    if not ok:
+        print('WARNING: FLAT SHOT by the station gate - a flat zoom wearing a dolly\'s name. '
+              'Use a normal push (no --dolly) or the generative model for this plate.')
+    return corr, ok
+
+
+def flat_control_corr(S, depth_map, zrec, dur, W, H, sw, sh, zwx, zwy, thr_frame=None):
+    """v51: what the station gate would score on this plate with NO depth - the same camera path applied
+    as a plain flat zoom. Cheap: two remaps and one Farneback call, about a second, no re-render.
+    The gate needs the real move to beat this by a margin, because the absolute correlation is confounded:
+    a zoom's flow grows with distance from the frame centre, and on these plates depth follows screen
+    position, so a flat zoom scores high on its own."""
+    if not zrec:
+        return None
+    nfr = max(zrec) + 1
+    i1 = thr_frame if thr_frame is not None else min(nfr - 1, int(round(max(0.0, dur - 0.08) * FPS)))
+    za, ca = zrec[0]
+    zb, cb = zrec.get(i1, zrec[max(zrec)])
+    g = cv2.cvtColor(S, cv2.COLOR_BGR2GRAY) if S.ndim == 3 else S
+    gx, gy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
+
+    def warp(z, camx):
+        sxx = sw / 2.0 + camx + (gx - zwx) / z
+        syy = sh / 2.0 + (gy - zwy) / z
+        return cv2.remap(g, sxx, syy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+    a = cv2.resize(warp(za, ca), (270, 480), interpolation=cv2.INTER_AREA)
+    b = cv2.resize(warp(zb, cb), (270, 480), interpolation=cv2.INTER_AREA)
+    flow = cv2.calcOpticalFlowFarneback(a, b, None, 0.5, 3, 15, 3, 5, 1.2, 0)
+    mag = np.sqrt((flow ** 2).sum(axis=2))
+    d = np.nan_to_num(np.asarray(depth_map, np.float32), nan=0.0)
+    d = cv2.resize(d, (270, 480), interpolation=cv2.INTER_CUBIC)
+    lo, hi = np.percentile(d, 1), np.percentile(d, 99)
+    dep = np.clip((d - lo) / (hi - lo + 1e-6), 0, 1)
+    return float(np.corrcoef(mag.ravel(), dep.ravel())[0, 1])
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('img'); ap.add_argument('wav', nargs='?'); ap.add_argument('out', nargs='?')
     ap.add_argument('--dur', type=float, default=None); ap.add_argument('--start', type=float, default=0)
@@ -639,13 +807,17 @@ def main():
     ap.add_argument('--steady', action='store_true', help='v48: tripod. No handheld shake, no idle drift, no breathing sway, no zoom wobble - only the camera move you asked for')
     ap.add_argument('--dolly', type=float, nargs='?', const=0.08, default=0.0, help='v48: depth-aware forward push, off by default. Near pixels magnify more than far ones (2*depth-1 weighting), so a real dolly gets real parallax instead of a flat zoom. Bare --dolly = 0.08 (the approved default). Hard limit 0.10: above that silhouettes bend, so the value is clamped and a warning printed')
     ap.add_argument('--clean', action='store_true', help='v48: no haze, glow, dust motes or vignette - the plate as it is, only the camera moves')
+    ap.add_argument('--verify-min-corr', type=float, default=0.30, help='v50: station-gate correlation below this counts as a flat shot (default 0.30)')
+    ap.add_argument('--verify-min-delta', type=float, default=0.15, help='v51: the dolly must beat the same plate\'s analytic flat control by this much correlation (default 0.15)')
+    ap.add_argument('--verify-min-ratio', type=float, default=1.03, help='v49: nearest-decile magnification must exceed the farthest by this factor (default 1.03 = 3%%)')
+    ap.add_argument('--verify', action='store_true', help='v51: after the render, run the DIFFERENTIAL gate: the station metric (dense Farneback flow vs the depth field, per-pixel Pearson) must reach 0.30 AND beat the same plate\'s analytic flat-zoom control by --verify-min-delta (default 0.15). Prints all three numbers, prints FLAT SHOT and exits 1 when it fails. Runs automatically whenever --dolly is used')
     ap.add_argument('--z', default='', help='explicit zoom range "a,b" (overrides the preset zoom, keeps pans); chain shots with end=start')
     ap.add_argument('--camx', default='', help='explicit horizontal pan range "a,b" in source pixels; chain shots with end=start')
     ap.add_argument('--t0', type=float, default=0.0, help='global time offset in seconds: periodic motions (nod, breath, haze) stay continuous across shots')
     ap.add_argument('--preview', action='store_true', help='half resolution and half fps draft (about 4x faster); check framing, then render full')
-    ap.add_argument('--res', default=None, help='LOCAL PATCH: render at WxH instead of 1080x1920 (memory/speed on a small host)')
-    ap.add_argument('--out-res', default=None, help='LOCAL PATCH: scale the encoded video to WxH in the same ffmpeg pass')
-    ap.add_argument('--depth-only', action='store_true', help='LOCAL PATCH: compute and cache the depth map, then exit')
+    ap.add_argument('--res', default=None, help='LOCAL PATCH 1: render at WxH instead of 1080x1920 (memory/speed on a small host)')
+    ap.add_argument('--out-res', default=None, help='LOCAL PATCH 2: scale the encoded video to WxH in the same ffmpeg pass')
+    ap.add_argument('--depth-only', action='store_true', help='LOCAL PATCH 3: compute and cache the depth map, then exit')
     ap.add_argument('--sheet', type=int, default=0, help='also write OUT_sheet.png: N evenly spaced frames side by side')
     ap.add_argument('--tts', default=None, help='speak this text with free Gemini TTS and use it as the narration (no WAV needed)')
     ap.add_argument('--tts-file', default=None, help='same, text read from a UTF-8 file')
@@ -679,10 +851,10 @@ def main():
         else: raise SystemExit('unrecognized arguments: ' + ' '.join(extra))
     global W, H, FPS
     if A.preview: W, H, FPS = W//2, H//2, FPS//2
-    if getattr(A, 'res', None):                    # LOCAL PATCH: explicit render size
+    if getattr(A, 'res', None):                    # LOCAL PATCH 1: explicit render size
         _rw, _rh = [int(v) for v in A.res.lower().split('x')]
         W, H = _rw, _rh
-    if getattr(A, 'depth_only', False):            # LOCAL PATCH: warm the depth cache in its own process
+    if getattr(A, 'depth_only', False):            # LOCAL PATCH 3: warm the depth cache in its own process
         get_depth(A.img, (H, W)); return
     if A.tts or A.tts_file:
         if A.out is None and A.wav: A.out = A.wav; A.wav = None
@@ -779,6 +951,12 @@ def main():
     depth_raw = get_depth(A.img, (sw, sh)); depth = cv2.GaussianBlur(depth_raw, (0,0), 2.0)
     disp = cv2.GaussianBlur(depth_raw, (0,0), 14.0)   # smooth field for displacement: no tearing
     fg = np.clip((depth-0.30)/0.2, 0, 1); fg = cv2.GaussianBlur(fg, (0,0), 3)
+    if A.dolly:                                        # v49: gate before the render - a flat depth map cannot give parallax
+        _spread = float(np.percentile(depth, 90) - np.percentile(depth, 10))
+        if _spread < 0.15:
+            print(f'warning: the depth map is nearly flat here (10-90% spread {_spread:.2f}) - the dolly will read as a plain zoom')
+        else:
+            print(f'depth spread {_spread:.2f} (10-90%), dolly {A.dolly}')
     dofv = float(A.dof if A.dof is not None else C.get('dof', 0.0))*dofk
     if dofv > 0:                                       # v18: lens depth of field, baked once into the plate (no per-frame cost)
         dh = np.nan_to_num(depth, nan=0.0)
@@ -1040,13 +1218,14 @@ def main():
     cxr = [float(v) for v in A.camx.split(',') if v] if A.camx else None
     ff = subprocess.Popen(['ffmpeg','-y','-loglevel','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{W}x{H}','-r',str(FPS),'-i','-',
         '-ss',str(A.start),'-t',str(dur),'-i',A.wav,'-map','0:v','-map','1:a','-c:v','libx264','-preset',os.environ.get('X264_PRESET','veryfast'),'-crf','17',
-        '-pix_fmt','yuv420p'] + (['-vf','scale=%d:%d:flags=lanczos' % tuple(int(v) for v in A.out_res.lower().split('x'))] if getattr(A, 'out_res', None) else []) + ['-c:a','aac','-b:a','192k','-af','apad','-t',str(dur),A.out], stdin=subprocess.PIPE)   # v34: pad the audio to the shot, so -shortest cannot end the video early
+        '-pix_fmt','yuv420p'] + (['-vf','scale=%d:%d:flags=lanczos' % tuple(int(v) for v in A.out_res.lower().split('x'))] if getattr(A, 'out_res', None) else []) + ['-c:a','aac','-b:a','192k','-af','apad','-t',str(dur),A.out], stdin=subprocess.PIPE)   # LOCAL PATCH 2   # v34: pad the audio to the shot, so -shortest cannot end the video early
     stills = [int(float(t)*FPS) for t in A.stills.split(',') if t]
     sheets = []; sheet_idx = set()
     if A.sheet > 0:
         sheet_idx = set(int(v) for v in np.linspace(0, max(0, nfr-1), min(A.sheet, max(1, nfr))).round())
     base = S.copy()                       # v17: one copy reused; the face ROI rect is fully rewritten every frame
     far = np.zeros((HH, HW, 3), np.float32); near = np.zeros((HH, HW, 3), np.float32)   # v17: reused particle buffers
+    _zrec = {}
     for i in range(nfr):
         t = i/FPS; tg = t+A.t0; o = float(op[i]); br = float(brow[i]); bl = float(blink[i])
         bl = max(bl, float(np.clip((br - 0.40)*0.70, 0.0, 0.35)))   # v21: emphasis narrows the eye (a squint, not a blink)
@@ -1074,6 +1253,8 @@ def main():
         panx = float(34*np.sin(2*np.pi*tg/9.0+0.5) + shake); pany = float(-14*np.sin(2*np.pi*tg/7.0) + 0.7*shake)
         if A.steady: panx = 0.0; pany = 0.0                            # v48: no idle drift
         breath = 0.0 if A.steady else float(np.sin(2*np.pi*tg/3.6))
+        if A.dolly or A.verify:            # v51: keep the camera path so the flat control can replay it
+            _zrec[i] = (float(z), float(camx))
         sx = sw/2 + camx + (gx-zwx)/z; sy = sh/2 + (gy-zwy)/z
         if A.dolly:                                  # v48: a real dolly magnifies by depth, not by one flat zoom
             d0 = cv2.remap(disp, sx, sy, cv2.INTER_LINEAR)
@@ -1189,6 +1370,36 @@ def main():
         if i in stills: cv2.imwrite(f'/tmp/still_{i:04d}.png', fr)
         if i in sheet_idx: sheets.append(fr.copy())
     ff.stdin.close(); ff.wait()
+    if A.dolly or A.verify:                            # v51: the station metric, minus the same plate's flat control
+        _st = verify_station(A.out, A.img, A.verify_min_corr)
+        if _st is None:
+            if A.verify:
+                sys.exit(2)
+            _st = (0.0, False)
+        if not (A.steady and A.clean):
+            print('verify: NOTE the analytic flat control has no shake, no haze and no particles, so it is only a '
+                  'fair baseline for a --steady --clean render. Compare like with like: render the control with the '
+                  'same flags, differing only in --dolly.')
+        _cf = flat_control_corr(S, depth_raw, _zrec, dur, W, H, sw, sh, zwx, zwy)
+        _delta = (_st[0] - _cf) if _cf is not None else None
+        if _delta is None:
+            print('verify: flat control unavailable (no camera path recorded)')
+            _ok = _st[1]
+        else:
+            _ok = _st[1] and (_delta >= A.verify_min_delta)
+            print('verify: DIFFERENTIAL GATE  corr(dolly) %+.3f  corr(flat control) %+.3f  delta %+.3f  '
+                  '(needs delta >= %.2f and corr >= %.2f)  -> %s'
+                  % (_st[0], _cf, _delta, A.verify_min_delta, A.verify_min_corr, 'PASS' if _ok else 'FAIL'))
+            if not _ok:
+                print('WARNING: FLAT SHOT - the move does not beat a plain zoom of the same plate by enough. '
+                      'Use a normal push (no --dolly) or the generative model here.')
+        try:
+            print('verify: diagnostic (feature tracks, not the gate)')
+            verify_motion_depth_features(A.out, depth_raw, A.verify_min_corr, A.verify_min_ratio)
+        except Exception as _e:
+            print('verify: diagnostic failed:', _e)
+        if A.verify and not _ok:
+            sys.exit(1)
     if sheets:
         th = max(120, H//3); tiles = [cv2.resize(f, (max(1, int(f.shape[1]*th/f.shape[0])), th)) for f in sheets]
         cv2.imwrite(os.path.splitext(A.out)[0]+'_sheet.png', np.hstack(tiles))

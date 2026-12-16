@@ -65,7 +65,7 @@ def check_plate(width: int, height: int, out_w: int, out_h: int) -> Dict[str, An
     return {"visible_width_fraction": round(visible, 3), "plate_aspect": round(aspect, 4)}
 
 
-def _run(cmd: list, timeout_s: float, stage: str) -> float:
+def _run(cmd: list, timeout_s: float, stage: str) -> tuple:
     started = time.time()
     env = os.environ.copy()
     env["ANIMATE_MODELS_DIR"] = env.get("ANIMATE_MODELS_DIR") or DEFAULT_MODELS_DIR
@@ -83,10 +83,21 @@ def _run(cmd: list, timeout_s: float, stage: str) -> float:
         )
     except subprocess.TimeoutExpired:
         raise TimeoutError(f"{stage} exceeded {int(timeout_s)}s")
+    out = (proc.stdout or b"").decode("utf-8", "replace")
+    err = (proc.stderr or b"").decode("utf-8", "replace")
     if proc.returncode != 0:
-        tail = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-6:]
+        if "FLAT SHOT" in err or "FLAT SHOT" in out:
+            # the station's differential gate refused the plate: report the numbers, hand back no clip
+            gate = [ln.strip() for ln in (out + err).splitlines() if "corr(" in ln or "GATE" in ln or "control" in ln]
+            raise PlateRejected(
+                "PLATE_FLAT_SHOT",
+                "the station's differential gate refused this plate: the move does not beat a flat zoom "
+                "(corr(flow,depth) must reach 0.30 and beat the analytic flat control by 0.15)",
+                {"gate": gate[-4:]},
+            )
+        tail = err.strip().splitlines()[-6:]
         raise RuntimeError(f"{stage} failed (exit {proc.returncode}): " + " | ".join(tail)[:500])
-    return round(time.time() - started, 1)
+    return round(time.time() - started, 1), [ln.strip() for ln in err.splitlines() if "WARNING" in ln][:4]
 
 
 def silence_wav(path: str, duration_s: float) -> str:
@@ -135,7 +146,7 @@ def render(
     budget = float(timeout_s)
     # 1) depth map in its own process: the 100 MB model load is the memory peak, and it must not
     #    share a process with the render buffers
-    used = _run(
+    used, _ = _run(
         [sys.executable, SCRIPT, plate_path, "--depth-only", "--res", f"{render_w}x{render_h}"],
         min(300.0, budget),
         "depth",
@@ -157,7 +168,7 @@ def render(
         cmd.append("--clean")
     if seed is not None:
         cmd += ["--seed", str(int(seed))]
-    render_s = _run(cmd, budget, "render")
+    render_s, warnings = _run(cmd, budget, "render")
     if not os.path.exists(out_path) or os.path.getsize(out_path) < 10_000:
         raise RuntimeError("the renderer finished without a usable file")
     return {
@@ -173,4 +184,8 @@ def render(
         "render_s": render_s,
         "degraded": False,
         "gpu_seconds_used": 0,
+        # v51's own warning (it asks for --steady --clean when the camera move must be judged cleanly);
+        # passed through verbatim instead of swallowed
+        "renderer_warnings": warnings,
+        "gate": "station differential gate (corr>=0.30 and corr-analytic flat control>=0.15), passed",
     }

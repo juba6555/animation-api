@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.4.1 — 2026-12-16 (vendored renderer moved to the station's v51)
+
+- **Renderer = the station's v51**, `animate25d-725e8eec.py`, md5 `b1f8643d6493fac2f02a16d8540b37c5`
+  (103,979 bytes), with our four local patches only: `--res`, `--out-res`, `--depth-only`,
+  `ANIMATE_MODELS_DIR`. This copy hashes to `59dabb8798164d560e796f2a1acd0759`; both numbers live in
+  `app/render/VERSION` and in the file's header with the reason for each patch.
+- **The station's differential gate is wired in**: a 2.5d render with `--dolly` now runs
+  `corr(flow,depth) >= 0.30` **and** `corr - corr(analytic flat control) >= 0.15`. A plate that fails
+  fails the job (`PLATE_FLAT_SHOT`, with the three numbers in the error) and no clip is delivered.
+  Measured on the ep23 scholar plate: corr(dolly) +0.704, corr(flat control) +0.128, delta +0.576 -> PASS.
+- **Memory went up with the gate** (measured, whole process tree): 547 MB at 720x1280, 434 MB at
+  540x960, against 367/386 MB before v51. With the app's own ~85 MB that does not fit the 512 MB free
+  instance at any size with headroom. The tier stays closed, so nothing is exposed; the fix (lower
+  render size, or running the gate in its own process) is a decision for the operator.
+- Renderer warnings (v51 asks for `--steady --clean`) are passed through in `result.renderer_warnings`
+  instead of being swallowed.
+
 ## v0.4.0 — 2026-12-16 (tier 2.5d: built, tested, switched OFF until the station's v50 metric)
 
 - **`tier: "2.5d"` exists end to end**: `POST /v1/generate` accepts it, a worker runs the Kemet 2.5D

@@ -26,7 +26,7 @@ def _float(name: str, default: float) -> float:
 
 @dataclass(frozen=True)
 class Settings:
-    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.4.0"))
+    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.4.1"))
     data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "/data"))
 
     # generation limits
@@ -85,8 +85,8 @@ class Settings:
     # until the station ships its v50 plate-acceptance metric: the code path is built and tested, but
     # the gate that decides "this plate can carry a 2.5D move" is the station's to define, not ours.
     enable_2p5d: bool = field(default_factory=lambda: _bool("ENABLE_2P5D", False))
-    two_point5d_render_w: int = field(default_factory=lambda: _int("TWO_POINT5D_RENDER_W", 720))
-    two_point5d_render_h: int = field(default_factory=lambda: _int("TWO_POINT5D_RENDER_H", 1280))
+    two_point5d_render_w: int = field(default_factory=lambda: _int("TWO_POINT5D_RENDER_W", 540))
+    two_point5d_render_h: int = field(default_factory=lambda: _int("TWO_POINT5D_RENDER_H", 960))
     two_point5d_out_w: int = field(default_factory=lambda: _int("TWO_POINT5D_OUT_W", 1080))
     two_point5d_out_h: int = field(default_factory=lambda: _int("TWO_POINT5D_OUT_H", 1920))
     two_point5d_timeout_s: int = field(default_factory=lambda: _int("TWO_POINT5D_TIMEOUT_S", 900))

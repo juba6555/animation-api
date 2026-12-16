@@ -4,6 +4,10 @@ _Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET
 
 ## Current status
 
+Static download, 2026-12-16 (v0.3.6):
+- `GET /dl/knee-app.apk` serves `app/static/knee-app.apk` (54,373 bytes, sha256 `eda3e887…`) with the
+  Android media type and an attachment filename (ASCII + UTF-8 forms). Independent of the API routes.
+
 Durable counters, 2026-12-16 (v0.3.5):
 - The persist counters live in `meta/persist_stats.json` on the Hub as well as in memory: written after
   each attempt (throttled to one commit per 10 s), read at startup. `failures_today` and `last_error`
@@ -76,7 +80,7 @@ Real Space call, 2026-12-16 (v0.2.0):
   `QuotaExhausted` -> backup Space tried once -> `auto` degrades with `GPU_QUOTA_EXHAUSTED`, strict
   `generative` parks the job (`waiting_for: gpu_quota`) and the requeue loop retries it.
 
-**v0.3.5.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.3.6.** Public base URL: https://animation-api-07sq.onrender.com
 
 Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
 - Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest

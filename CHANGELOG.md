@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.6 — 2026-12-16
+
+- **Static downloads.** `GET /dl/knee-app.apk` serves the bundled Android app with
+  `Content-Type: application/vnd.android.package-archive` and
+  `Content-Disposition: attachment; filename="knee-app.apk"; filename*=UTF-8''<Arabic name>`. The file
+  ships inside the image (`app/static/`), so it does not depend on the job store or on anything the API
+  writes; the free instance may still cold-start on the first request, but the link never rots.
+- 56 tests (2 new: the APK comes back byte-identical by sha256, and an unknown download is a JSON 404).
+
 ## v0.3.5 — 2026-12-16
 
 - **The durability counters now survive restarts.** They are mirrored to `meta/persist_stats.json` in the

@@ -9,6 +9,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any, Dict, Optional
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -234,6 +235,14 @@ async def unhandled_handler(request: Request, exc: Exception):
     return _error_response(request, api_exc)
 
 
+# ---------------------------------------------------------------- static downloads
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+DOWNLOADS = {
+    # path -> (bundled file, ASCII name, display name, media type)
+    "knee-app.apk": ("knee-app.apk", "knee-app.apk", "تمارين-الركبة.apk", "application/vnd.android.package-archive"),
+}
+
+
 # ---------------------------------------------------------------- helpers
 def _base_url(request: Request) -> str:
     if settings.public_base_url:
@@ -336,6 +345,24 @@ code,pre{{background:#f4f4f5;border-radius:6px}}pre{{padding:14px;overflow:auto}
 <a href="/v1/models">Models</a> · <a href="/v1/limits">Limits</a> ·
 <a href="/health">Health</a> · <a href="/ready">Ready</a></p>
 <p>Version {settings.version}.</p></body></html>"""
+    )
+
+
+@app.get("/dl/{name}", include_in_schema=False)
+async def download(name: str):
+    """Static files shipped in the image (an APK, say). Independent of the API routes above."""
+    entry = DOWNLOADS.get(name)
+    if not entry:
+        raise APIError(ErrorCode.NOT_FOUND, f"no download named {name}", status=404)
+    filename, ascii_name, display_name, media_type = entry
+    path = os.path.join(STATIC_DIR, filename)
+    if not os.path.exists(path):
+        raise APIError(ErrorCode.NOT_FOUND, f"{name} is not bundled in this build", status=404)
+    disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(display_name)}"
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={"Content-Disposition": disposition, "Cache-Control": "public, max-age=86400"},
     )
 
 

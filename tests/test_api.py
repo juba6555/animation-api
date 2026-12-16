@@ -604,3 +604,22 @@ def test_health_reports_persist_state_and_raises_an_alert(client, monkeypatch):
     assert body["persist"]["last_error"]
     persist._note(True)  # a success clears the streak
     assert client.get("/health").json()["persist"]["consecutive_failures"] == 0
+
+
+def test_knee_apk_download_is_served_byte_identical(client):
+    """A static APK must come back exactly as shipped, with the Android media type."""
+    import hashlib
+
+    resp = client.get("/dl/knee-app.apk")
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"] == "application/vnd.android.package-archive"
+    assert "attachment" in resp.headers["content-disposition"]
+    assert "knee-app.apk" in resp.headers["content-disposition"]
+    assert resp.headers["content-disposition"].count("filename*=UTF-8''") == 1
+    assert hashlib.sha256(resp.content).hexdigest() == "eda3e8873583e3a6f7573e65181b28c132d7df4389aedc620725be2bcefa2a4d"
+
+
+def test_unknown_download_is_a_json_404(client):
+    resp = client.get("/dl/nope.apk")
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "NOT_FOUND"

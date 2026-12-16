@@ -236,7 +236,7 @@ def test_generative_success_path(client, png_b64, monkeypatch, tmp_path):
     sample = str(tmp_path / "gen.mp4")
     still2motion.render(buf.getvalue(), sample, 1.0, 12, 128, 128, seed=2, grain=0, particles=False)
 
-    def fake_generate(image_path, out_path, duration_s, fps, prompt, timeout_s=300):
+    def fake_generate(image_path, out_path, duration_s, fps, prompt, timeout_s=300, seed=None):
         shutil.copyfile(sample, out_path)
         return {"tier": "generative", "space": "fake/space", "endpoint": "/generate_video", "elapsed_ms": 1, "degraded": False, "attempts": 1}
 
@@ -284,8 +284,8 @@ def test_limits_reports_gpu_runs_not_seconds(client):
     assert after["runs_remaining"] <= gen["runs_remaining"]
 
 
-def test_quota_blocked_job_spends_no_run(client, png_b64, monkeypatch):
-    """A call we already know will be refused must not cost a GPU run, and must say so."""
+def test_quota_blocked_strict_job_waits_without_spending_a_run(client, png_b64, monkeypatch):
+    """tier=generative parks the job until the allowance resets instead of quietly degrading."""
     import app.main as main_module
     from app.render import generative
 
@@ -294,7 +294,13 @@ def test_quota_blocked_job_spends_no_run(client, png_b64, monkeypatch):
     monkeypatch.setattr(
         generative,
         "quota_status",
-        lambda: {"blocked": True, "blocked_until_unix": 0, "last_message": "You have exceeded your ZeroGPU runs limit."},
+        lambda: {
+            "blocked": True,
+            "blocked_until_unix": 0,
+            "last_message": "You have exceeded your ZeroGPU quota.",
+            "last_refusal_unix": 0,
+            "cycle_hint_s": 86400,
+        },
     )
 
     def must_not_call(*args, **kwargs):
@@ -305,10 +311,46 @@ def test_quota_blocked_job_spends_no_run(client, png_b64, monkeypatch):
     before = store.count_gpu_runs_since(0)
 
     resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "generative", **FAST})
+    job_id = resp.json()["job_id"]
+    deadline = time.time() + 30
+    job = None
+    while time.time() < deadline:
+        job = client.get(f"/v1/jobs/{job_id}").json()
+        if job.get("waiting_for"):
+            break
+        time.sleep(0.3)
+    assert job["status"] == "queued"
+    assert job["waiting_for"] == "gpu_quota"
+    assert job["waiting_until"]
+    assert store.count_gpu_runs_since(0) == before
+
+
+def test_quota_blocked_auto_job_degrades_explicitly(client, png_b64, monkeypatch):
+    """tier=auto keeps its contract: a clip always comes back, marked degraded with the reason."""
+    import app.main as main_module
+    from app.render import generative
+
+    monkeypatch.setenv("GENERATIVE_ENABLED", "true")
+    monkeypatch.setattr(generative, "quota_blocked", lambda: True)
+    monkeypatch.setattr(
+        generative,
+        "quota_status",
+        lambda: {
+            "blocked": True,
+            "blocked_until_unix": 0,
+            "last_message": "You have exceeded your ZeroGPU quota.",
+            "last_refusal_unix": 0,
+            "cycle_hint_s": 86400,
+        },
+    )
+    store = main_module.app.state.store
+    before = store.count_gpu_runs_since(0)
+
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
     job = wait_for_job(client, resp.json()["job_id"])
     assert job["status"] == "succeeded"
     assert job["result"]["degraded"] is True
-    assert "no run was spent" in job["result"]["generative_fallback"]["message"]
+    assert job["result"]["generative_fallback"]["code"] == "GPU_QUOTA_EXHAUSTED"
     assert store.count_gpu_runs_since(0) == before
 
 

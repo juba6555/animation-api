@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.2.0 — 2026-12-16
+
+- **The generative tier now calls the real Space API instead of discovering an endpoint at runtime.**
+  `app/render/generative.py` pins `/generate_video` on `Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom`
+  (primary) and `AST-1320/Wan-2.2-14B-Image-to-Video-Lightning` (backup), with the parameter names read
+  from each Space's own `view_api`. Only parameters a Space declares are sent, so the backup's different
+  signature still works.
+- Verified live on a real plate: commander plate, 3 s, seed 1234 -> 480x832 h264, 49 frames, 3.062 s,
+  347,480 bytes, in 15.0 s wall on the primary Space.
+- Quota handling: a `ZeroGPU` refusal is raised as `QuotaExhausted`, the backup Space is tried once,
+  and then the tier decides. `tier=auto` degrades with `GPU_QUOTA_EXHAUSTED`; **`tier=generative` parks
+  the job** (`status: queued`, `waiting_for: gpu_quota`, `waiting_until`, `poll_after_s: 60`) and a
+  requeue loop retries it when the wait expires, failing after 24 h. Waiting jobs do not occupy the queue.
+- `extract_frame()` wraps the Spaces' `/extract_frame` so a shot can be chained from the previous clip's
+  last frame.
+- Docs: the exact endpoint, parameter list, licence, quota (5 min/day, ~57 s per 3.5 s clip, ~5 clips a
+  day, shared with the station), what the generative tier does not honour (width/height/fps/motion) and
+  the tier-vs-quota table.
+- 40 tests.
+
 ## v0.1.4 — 2026-12-15
 
 - **Reverted v0.1.3's grain pool.** It was faster in isolation (720p 2 s -27% locally) but slower on the

@@ -4,7 +4,18 @@ _Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET
 
 ## Current status
 
-**v0.1.4.** Public base URL: https://animation-api-07sq.onrender.com
+Real Space call, 2026-12-16 (v0.2.0):
+- `app/render/generative.py` now pins `/generate_video` on the primary Space and the backup, with the
+  parameters read from each Space's `view_api` (the names in the brief, `image`/`inference_steps`, are
+  not what the Space declares: it is `input_image` and `steps`).
+- Live proof on a real plate, primary Space, 3 s, seed 1234: 480x832 h264, 49 frames, 3.062 s,
+  347,480 bytes, **15.0 s wall** (`/downloads/api_gen_proof_commander.mp4`, frames checked: the head
+  turns, the face stays consistent).
+- Quota: 5 min of ZeroGPU a day, ~57 s per 3.5 s clip, ~5 clips, shared with the station. A refusal is
+  `QuotaExhausted` -> backup Space tried once -> `auto` degrades with `GPU_QUOTA_EXHAUSTED`, strict
+  `generative` parks the job (`waiting_for: gpu_quota`) and the requeue loop retries it.
+
+**v0.2.0.** Public base URL: https://animation-api-07sq.onrender.com
 
 Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
 - Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest

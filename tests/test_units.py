@@ -59,3 +59,22 @@ def test_store_counts_gpu_runs(tmp_path):
     store.record_gpu_run("refused", "You have exceeded your ZeroGPU runs limit")
     assert store.count_gpu_runs_since(0) == 2
     assert store.count_gpu_runs_since(time.time() + 60) == 0
+
+
+def test_store_parks_and_releases_waiting_jobs(tmp_path):
+    import time
+
+    from app.store import JobStore
+
+    store = JobStore(str(tmp_path / "jobs.db"))
+    job = store.create("still2motion", {"tier": "generative"}, "req")
+    assert store.count_ready("queued") == 1
+    store.mark_waiting(job["id"], "gpu_quota", time.time() + 3600)
+    parked = store.get(job["id"])
+    assert parked["status"] == "queued" and parked["waiting_for"] == "gpu_quota"
+    assert store.count_ready("queued") == 0
+    assert store.due_waiting(time.time()) == []
+    released = store.due_waiting(time.time() + 3700)
+    assert released == [job["id"]]
+    assert store.get(job["id"])["waiting_for"] is None
+    assert store.count_ready("queued") == 1

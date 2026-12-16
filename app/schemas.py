@@ -14,7 +14,14 @@ class GenerateRequest(BaseModel):
     height: int = Field(default=1280, description="Output height in pixels (even).")
     motion: str = Field(default="push_in", description="push_in | pull_out | pan_right | pan_left | handheld")
     seed: Optional[int] = Field(default=None, description="Deterministic seed; same seed + same input = same clip.")
-    tier: str = Field(default="auto", description="auto | still2motion | gpu")
+    tier: str = Field(
+        default="auto",
+        description=(
+            "auto (default: try the generative Space, fall back to the deterministic renderer) | "
+            "generative (strict: if the free GPU allowance is gone the job waits in the queue for it "
+            "instead of returning a deterministic clip) | still2motion (CPU only)"
+        ),
+    )
 
 
 class JobAccepted(BaseModel):
@@ -37,6 +44,9 @@ class JobView(BaseModel):
     params: Dict[str, Any]
     result: Optional[Dict[str, Any]] = None
     error: Optional[Dict[str, Any]] = None
+    waiting_for: Optional[str] = None
+    waiting_until: Optional[str] = None
+    poll_after_s: Optional[int] = None
 
 
 class ModelInfo(BaseModel):

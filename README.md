@@ -162,6 +162,53 @@ output must check `result.tier` and treat anything else as a refusal, not as a r
 Our own overhead on the generative path is about 1 s (client + endpoint discovery, now cached for 15
 minutes); the rest belongs to the Space and cannot be scheduled from here.
 
+## The generative tier: the real Space call
+
+`tier: "generative"` calls a public Hugging Face Space that runs Wan 2.2 image-to-video on ZeroGPU.
+The endpoint and parameter names below were read from each Space's own API (`view_api`), and they are
+pinned in `app/render/generative.py` so an upstream rename fails loudly instead of sending wrong
+arguments.
+
+| Order | Space | Licence | Hardware |
+|---|---|---|---|
+| 1 (primary) | `Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom` | apache-2.0 | ZeroGPU `zero-a10g` |
+| 2 (backup) | `AST-1320/Wan-2.2-14B-Image-to-Video-Lightning` | apache-2.0 | ZeroGPU `zero-a10g` |
+
+Primary call, exactly as the Space declares it:
+
+```
+POST /generate_video
+  input_image (image) · last_image (image, optional) · prompt (text)
+  steps (slider, 1-10, default 4) · negative_prompt (text)
+  duration_seconds (slider, 0.5-10, default 3.5)
+  guidance_scale · guidance_scale_2 · seed · randomize_seed
+  quality (slider, 1-10, default 5) · scheduler ('UniPCMultistep')
+  flow_shift · frame_multiplier · safe_mode · video_component
+  -> (video, download file, actual seed)
+```
+
+The API sends `steps`, `quality`, `duration_seconds`, `prompt`, `seed` (with `randomize_seed=false` so a
+call is reproducible) and `video_component=true`, and fills only the parameters the Space actually
+declares. `/extract_frame(video_path, timestamp)` exists on both Spaces and returns a frame; it is what
+makes chained shots possible (last frame of one clip becomes the first frame of the next).
+
+**What the generative tier does not honour:** `width`, `height`, `fps` and `motion`. The Space decides
+the frame size and rate from its own model (a 3 s request came back 480x832 at 16 fps). Those fields
+still apply to `still2motion`.
+
+**Quota.** ZeroGPU gives this account **5 minutes of GPU a day**, reset 24 hours after first use. A 3.5 s
+clip books about 57 s, so a day is roughly **five clips**, shared with the operator's production
+station. When it is gone every Space answers with `You have exceeded your ZeroGPU quota`; the API
+records it, tries the backup Space once, and then either degrades or queues depending on the tier:
+
+| `tier` | When the allowance is gone |
+|---|---|
+| `auto` (default) | Returns the deterministic clip with `result.degraded: true` and `result.generative_fallback.code: "GPU_QUOTA_EXHAUSTED"`. Never a silent substitution. |
+| `generative` (strict) | Parks the job: `status: "queued"`, `waiting_for: "gpu_quota"`, `waiting_until: <ISO time>`, `poll_after_s: 60`. It is retried automatically when the wait expires, and fails with `GPU_QUOTA_EXHAUSTED` after `GPU_QUOTA_MAX_WAIT_S` (24 h). |
+| `still2motion` | Never touches a GPU. |
+
+A refused call spends nothing, so a parked job does not consume the allowance it is waiting for.
+
 ## Limits (real numbers)
 
 These are the values the running service returns, not a plan. `/v1/limits` is the machine-readable copy.

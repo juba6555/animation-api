@@ -19,7 +19,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     params TEXT,
     result TEXT,
     error TEXT,
-    attempts INTEGER DEFAULT 0
+    attempts INTEGER DEFAULT 0,
+    waiting_until REAL,
+    waiting_for TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_idem ON jobs(idempotency_key);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
@@ -50,6 +52,10 @@ class JobStore:
         self._lock = threading.Lock()
         with self._conn() as conn:
             conn.executescript(SCHEMA)
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+            for name, kind in (("waiting_until", "REAL"), ("waiting_for", "TEXT")):
+                if name not in cols:  # existing databases from an older build
+                    conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=15)
@@ -110,6 +116,38 @@ class JobStore:
             row = conn.execute("SELECT COUNT(*) AS n FROM jobs WHERE status=?", (status,)).fetchone()
         return int(row["n"])
 
+    def count_ready(self, status: str = "queued") -> int:
+        """Queued jobs that are actually runnable now, excluding ones parked waiting for the GPU quota."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM jobs WHERE status=? AND (waiting_until IS NULL OR waiting_until <= ?)",
+                (status, now_ts()),
+            ).fetchone()
+        return int(row["n"])
+
+    def mark_waiting(self, job_id: str, waiting_for: str, until_ts: float) -> None:
+        """Park a job until a condition clears (used when the GPU quota is exhausted)."""
+        with self._lock, self._conn() as conn:
+            conn.execute(
+                "UPDATE jobs SET status='queued', waiting_for=?, waiting_until=?, updated_at=? WHERE id=?",
+                (waiting_for, until_ts, now_ts(), job_id),
+            )
+
+    def due_waiting(self, now: float) -> List[str]:
+        """Jobs whose wait has expired; clears the wait marker so they can be submitted again."""
+        with self._lock, self._conn() as conn:
+            rows = conn.execute(
+                "SELECT id FROM jobs WHERE status='queued' AND waiting_until IS NOT NULL AND waiting_until <= ?",
+                (now,),
+            ).fetchall()
+            ids = [row["id"] for row in rows]
+            for job_id in ids:
+                conn.execute(
+                    "UPDATE jobs SET waiting_until=NULL, waiting_for=NULL, updated_at=? WHERE id=?",
+                    (now_ts(), job_id),
+                )
+        return ids
+
     def record_gpu_run(self, outcome: str, detail: str = "") -> None:
         """One row per generative attempt this service started (a ZeroGPU run is spent per attempt)."""
         with self._lock, self._conn() as conn:
@@ -150,6 +188,9 @@ class JobStore:
             "created_at": iso(row["created_at"]),
             "updated_at": iso(row["updated_at"]),
             "created_ts": row["created_at"],
+            "waiting_for": row["waiting_for"],
+            "waiting_until": iso(row["waiting_until"]) if row["waiting_until"] else None,
+            "waiting_until_ts": row["waiting_until"],
             "request_id": row["request_id"],
             "params": json.loads(row["params"]) if row["params"] else {},
             "result": json.loads(row["result"]) if row["result"] else None,

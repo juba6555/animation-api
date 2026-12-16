@@ -29,6 +29,7 @@ class Runner:
             logger.warning("requeued stale running jobs", extra={"duration_ms": recovered})
         for i in range(max(1, self.settings.worker_concurrency)):
             self._workers.append(asyncio.create_task(self._worker(i), name=f"worker-{i}"))
+        self._workers.append(asyncio.create_task(self._requeue_loop(), name="requeue"))
 
     async def stop(self) -> None:
         self._running = False
@@ -36,8 +37,22 @@ class Runner:
             task.cancel()
         self._workers.clear()
 
+    async def _requeue_loop(self) -> None:
+        """Every minute, put jobs back in the queue whose GPU-quota wait has expired."""
+        while self._running:
+            try:
+                await asyncio.sleep(60)
+                for job_id in self.store.due_waiting(time.time()):
+                    logger.info("quota wait over, requeueing", extra={"job_id": job_id})
+                    await self.submit(job_id)
+            except asyncio.CancelledError:
+                return
+            except Exception:  # noqa: BLE001 - the loop must survive
+                logger.exception("requeue loop error")
+
     def depth(self) -> int:
-        return self.store.count_status("queued") + self.store.count_status("running")
+        # jobs parked waiting for the GPU quota do not occupy the queue
+        return self.store.count_ready("queued") + self.store.count_status("running")
 
     async def submit(self, job_id: str) -> None:
         await self._queue.put(job_id)
@@ -60,10 +75,20 @@ class Runner:
             finally:
                 self._queue.task_done()
 
+    def _can_wait(self, job: Dict[str, Any]) -> bool:
+        """A strict generative job waits for the quota, but not forever."""
+        if not job:
+            return False
+        age = time.time() - float(job.get("created_ts") or time.time())
+        return age < self.settings.gpu_quota_max_wait_s
+
     def _execute(self, job_id: str) -> None:
         job = self.store.get(job_id)
         if not job:
             return
+        wait_until = job.get("waiting_until_ts")
+        if wait_until and wait_until > time.time():
+            return  # parked for the GPU quota; the requeue loop will bring it back
         if job["status"] == "queued":
             self.store.update(job_id, status="running")
             job = self.store.get(job_id)
@@ -113,40 +138,53 @@ class Runner:
         generative_note: Optional[Dict[str, Any]] = None
 
         # 1) generative backend (public Space) when the caller wants it and it is enabled
+        strict = params.get("tier") == "generative"
         if generative.enabled() and params.get("tier") in (None, "auto", "generative"):
-            if generative.quota_blocked():
-                # a call we already know will be refused must not cost a run
-                generative_note = {
-                    "code": ErrorCode.GENERATIVE_FAILED,
-                    "message": "ZeroGPU quota exhausted for this account; the generative attempt was "
-                    "skipped, so no run was spent. " + str(generative.quota_status().get("last_message") or ""),
-                }
-            else:
-                try:
-                    info = generative.generate(
-                        upload,
-                        out_path,
-                        params["duration_s"],
-                        params["fps"],
-                        params.get("prompt"),
-                        timeout_s=self.settings.generative_timeout_s,
+            try:
+                if generative.quota_blocked():
+                    # a call we already know will be refused must not cost a run
+                    raise generative.QuotaExhausted(
+                        "the ZeroGPU allowance was refused recently, so the attempt was skipped and no "
+                        "run was spent. " + str(generative.quota_status().get("last_message") or "")
                     )
-                    probed = probe_video(out_path)
-                    info.update(probed)
-                    info["elapsed_ms"] = int((time.time() - started) * 1000)
-                    info.pop("path", None)
-                    self.store.record_gpu_run("succeeded", str(info.get("space") or ""))
-                    self.store.update(job_id, status="succeeded", result=info)
+                info = generative.generate(
+                    upload,
+                    out_path,
+                    params["duration_s"],
+                    params["fps"],
+                    params.get("prompt"),
+                    timeout_s=self.settings.generative_timeout_s,
+                    seed=params.get("seed"),
+                )
+                probed = probe_video(out_path)
+                info.update(probed)
+                info["elapsed_ms"] = int((time.time() - started) * 1000)
+                info.pop("path", None)
+                self.store.record_gpu_run("succeeded", str(info.get("space") or ""))
+                self.store.update(job_id, status="succeeded", result=info)
+                return
+            except generative.QuotaExhausted as exc:
+                detail = f"QuotaExhausted: {exc}"
+                # a refusal spends nothing: the allowance was already gone before we asked
+                self.store.record_gpu_run("refused", detail)
+                if strict and self._can_wait(job):
+                    until = time.time() + self.settings.gpu_quota_retry_s
+                    self.store.mark_waiting(job_id, "gpu_quota", until)
+                    logger.warning("parked until the GPU quota resets", extra={"job_id": job_id})
                     return
-                except Exception as exc:  # noqa: BLE001 - fall through to the deterministic renderer
-                    detail = f"{type(exc).__name__}: {exc}"
-                    # a ZeroGPU refusal means the allowance was already gone: no run was spent
-                    self.store.record_gpu_run("refused" if generative.is_quota_error(detail) else "failed", detail)
-                    last_error = {
-                        "code": ErrorCode.GENERATIVE_FAILED,
-                        "message": f"generative backend failed: {str(exc)[:300]}",
-                    }
-                    generative_note = last_error
+                generative_note = {
+                    "code": ErrorCode.GPU_QUOTA_EXHAUSTED,
+                    "message": "the free ZeroGPU allowance is spent; served the deterministic clip instead. "
+                    + str(exc)[:300],
+                }
+            except Exception as exc:  # noqa: BLE001 - fall through to the deterministic renderer
+                detail = f"{type(exc).__name__}: {exc}"
+                self.store.record_gpu_run("refused" if generative.is_quota_error(detail) else "failed", detail)
+                last_error = {
+                    "code": ErrorCode.GENERATIVE_FAILED,
+                    "message": f"generative backend failed: {str(exc)[:300]}",
+                }
+                generative_note = last_error
 
         # 2) deterministic CPU renderer, with one lighter retry
         for index, attempt in enumerate(attempts):

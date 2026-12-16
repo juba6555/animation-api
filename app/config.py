@@ -26,7 +26,7 @@ def _float(name: str, default: float) -> float:
 
 @dataclass(frozen=True)
 class Settings:
-    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.1.4"))
+    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.2.0"))
     data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "/data"))
 
     # generation limits
@@ -70,6 +70,9 @@ class Settings:
     generative_enabled: bool = field(default_factory=lambda: _bool("GENERATIVE_ENABLED", True))
     generative_timeout_s: int = field(default_factory=lambda: _int("GENERATIVE_TIMEOUT_S", 300))
     generative_spaces: str = field(default_factory=lambda: os.getenv("GENERATIVE_SPACES", ""))
+    # tier=generative (strict) parks a job instead of degrading when the ZeroGPU allowance is gone
+    gpu_quota_retry_s: int = field(default_factory=lambda: _int("GPU_QUOTA_RETRY_S", 3600))
+    gpu_quota_max_wait_s: int = field(default_factory=lambda: _int("GPU_QUOTA_MAX_WAIT_S", 86400))
 
     public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL", "").rstrip("/"))
 

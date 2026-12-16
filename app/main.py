@@ -244,7 +244,11 @@ def _job_view(job: Dict[str, Any], request: Request) -> Dict[str, Any]:
         result = dict(job["result"])
         result["video_url"] = f"{base}/v1/jobs/{job['id']}/video"
         view["result"] = result
-    if job["status"] in ("queued", "running"):
+    if job.get("waiting_for"):
+        view["waiting_for"] = job["waiting_for"]
+        view["waiting_until"] = job.get("waiting_until")
+        view["poll_after_s"] = 60
+    elif job["status"] in ("queued", "running"):
         view["poll_after_s"] = 2
     return view
 

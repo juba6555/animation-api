@@ -73,6 +73,8 @@ async def lifespan(app: FastAPI):
     app.state.runner = Runner(settings, app.state.store)
     app.state.limiter = TokenBucketLimiter(settings.rate_limit_per_hour, settings.rate_limit_burst)
     app.state.selftest = _selftest(data_dir)
+    # durable-record counters survive a restart by living in the same private repo
+    asyncio.get_running_loop().run_in_executor(None, persist.load_stats)
     await app.state.runner.start()
     cleanup = asyncio.create_task(_cleanup_loop(app))
     logger.info("startup complete", extra={"status": app.state.selftest.get("ok")})
@@ -349,7 +351,10 @@ async def health():
         "alerts": {
             "persist_degraded": bool(
                 persist_state.get("enabled")
-                and (persist_state.get("consecutive_failures", 0) >= 3 or persist_state.get("failures_today", 0) >= 3)
+                and (
+                    persist_state.get("consecutive_failures", 0) >= 3
+                    or persist_state.get("failures_today", 0) >= 2
+                )
             )
         },
     }

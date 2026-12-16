@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.5 — 2026-12-16
+
+- **The durability counters now survive restarts.** They are mirrored to `meta/persist_stats.json` in the
+  same private repo (plain JSON text, never a binary blob) after every attempt and read back at startup,
+  so `failures_today` and `last_error` describe the day rather than the current process. On the free host
+  a single failure per process lifetime would otherwise never reach the alert threshold.
+- `alerts.persist_degraded` now trips at **two failures in a day** as well as three consecutive ones.
+- 54 tests (1 new: the stats file is text-only and merges back).
+
 ## v0.3.4 — 2026-12-16
 
 - **No more silent durability failures.** `/health` now carries a `persist` block (attempts, failures

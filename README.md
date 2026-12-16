@@ -396,6 +396,9 @@ finished job is also written to a private Hugging Face dataset repo (`PERSIST_RE
   Hub is unreachable the job still completes; only durability is lost, and it is logged as
   `PERSIST_FAILED`.
 - `PERSIST_ENABLED=false` turns it off (tests run that way). Clips above 8 MB are not uploaded.
+- The durability counters themselves (`meta/persist_stats.json`, plain text) are kept in the same repo,
+  written after every attempt and read at startup, so `/health` reports the day rather than the current
+  process. `alerts.persist_degraded` trips at two failures in a day or three consecutive.
 
 ## Repository map
 

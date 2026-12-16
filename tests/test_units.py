@@ -78,3 +78,67 @@ def test_store_parks_and_releases_waiting_jobs(tmp_path):
     assert released == [job["id"]]
     assert store.get(job["id"])["waiting_for"] is None
     assert store.count_ready("queued") == 1
+
+
+def test_persist_stats_are_written_as_text_and_merged(monkeypatch, tmp_path):
+    """The counters must be durable and text-only (the Hub rejects binary files in a commit)."""
+    import json
+
+    from app import persist
+
+    sent = {}
+
+    class FakeResp:
+        status_code = 200
+        text = ""
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            sent["url"] = url
+            sent["payload"] = json
+            return FakeResp()
+
+        def get(self, url, headers=None):
+            class R:
+                status_code = 200
+
+                @staticmethod
+                def json():
+                    import time
+
+                    return {
+                        "day": time.strftime("%Y-%m-%d", time.gmtime()),
+                        "attempts": 7,
+                        "failures": 4,
+                        "failures_today": 2,
+                        "consecutive_failures": 2,
+                        "last_ok": False,
+                        "last_error": "HTTP 400: rejected",
+                    }
+
+            return R()
+
+    monkeypatch.setenv("HF_TOKEN", "tok")
+    monkeypatch.setenv("PERSIST_ENABLED", "true")
+    monkeypatch.setattr(persist.httpx, "Client", FakeClient)
+    monkeypatch.setattr(persist, "_schedule_flush", lambda: None)
+
+    assert persist._flush_stats({"day": "2026-12-16", "attempts": 1}) is True
+    entry = sent["payload"]["files"][0]
+    assert entry["path"] == persist.STATS_PATH
+    assert "encoding" not in entry  # plain text, never a binary blob
+    json.loads(entry["content"])
+
+    merged = persist.load_stats()
+    assert merged["failures_today"] == 2
+    assert merged["last_error"] == "HTTP 400: rejected"
+    assert merged["loaded_from_hub"] is True

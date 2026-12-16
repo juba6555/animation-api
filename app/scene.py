@@ -114,7 +114,9 @@ def quota_snapshot(store: Any, settings: Any) -> Dict[str, Any]:
     exhausted = bool(generative_blocked())
     remaining = max(0, settings.gpu_daily_seconds_budget - used)
     if declared_remaining is not None:
+        # the operator read the account page: that number wins over our own estimate
         remaining = min(remaining, declared_remaining)
+        used = max(0, settings.gpu_daily_seconds_budget - remaining)
     return {
         "exhausted": exhausted,
         "remaining_s": remaining,

@@ -78,6 +78,25 @@ class Runner:
             finally:
                 self._queue.task_done()
 
+    def _maybe_conform(self, params: Dict[str, Any], path: str) -> Optional[Dict[str, Any]]:
+        """Bring a finished clip to the delivery size on the CPU (cover + centre crop, never stretch)."""
+        width, height = params.get("output_width"), params.get("output_height")
+        if not width or not height:
+            return None
+        tmp = path + ".conform.mp4"
+        try:
+            info = scene.conform_clip(path, tmp, int(width), int(height))
+            os.replace(tmp, path)
+            return info
+        except Exception:  # noqa: BLE001 - a failed conform must not lose a good clip
+            logger.warning("conform failed", extra={"error_code": "CONFORM_FAILED"})
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            return None
+
     def _execute_scene(self, job_id: str, job: Dict[str, Any]) -> None:
         """N shots in one job: each shot is a normal job, the hand-off and the stitch are CPU only."""
         data_dir = self.settings.data_dir
@@ -180,10 +199,12 @@ class Runner:
 
             shutil.copyfile(clips[0], out_path)
             mode = "first_shot_only"
+        conformed = self._maybe_conform(params, out_path)
         info = probe_video(out_path)
         info.update(
             {
                 "kind": "scene",
+                "conformed": conformed,
                 "shot_count": len(made),
                 "shots": made,
                 "stitch": mode,
@@ -294,8 +315,11 @@ class Runner:
                     timeout_s=self.settings.generative_timeout_s,
                     seed=params.get("seed"),
                 )
+                conformed = self._maybe_conform(params, out_path)
                 probed = probe_video(out_path)
                 info.update(probed)
+                if conformed:
+                    info["conformed"] = conformed
                 info["elapsed_ms"] = int((time.time() - started) * 1000)
                 info.pop("path", None)
                 self.store.record_gpu_run("succeeded", str(info.get("space") or ""))

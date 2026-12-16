@@ -4,6 +4,14 @@ _Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET
 
 ## Current status
 
+Conform + progress, 2026-12-16 (v0.3.1):
+- Scenes come back at 1080x1920 by default: ffmpeg cover + centre crop on the CPU, `conformed` in the
+  result, `upscaled: true` (a resize, not new detail). `output_width/height: 0` keeps the Space size.
+- A running scene exposes `progress: {shots_done, shot_count}`.
+- The declared quota state now expires on its own: after `GPU_QUOTA_EXHAUSTED_UNTIL`, the declared
+  remaining is ignored, so no manual cleanup is needed tomorrow morning (the maintenance wake still
+  checks it).
+
 Scenes + quota visibility, 2026-12-16 (v0.3.0):
 - `POST /v1/shots`: plate + `prompts[]` (max 8) + duration -> N shots chained by CPU frames and stitched
   by ffmpeg. Each shot is its own job; a scene that runs out of quota parks and resumes at the failed
@@ -40,7 +48,7 @@ Real Space call, 2026-12-16 (v0.2.0):
   `QuotaExhausted` -> backup Space tried once -> `auto` degrades with `GPU_QUOTA_EXHAUSTED`, strict
   `generative` parks the job (`waiting_for: gpu_quota`) and the requeue loop retries it.
 
-**v0.3.0.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.3.1.** Public base URL: https://animation-api-07sq.onrender.com
 
 Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
 - Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest

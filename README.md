@@ -177,6 +177,13 @@ Parameters:
 | `tier` | `generative` (default, strict), `auto`, `still2motion`. Applies to every shot. |
 | `seed` | Base seed; shot *i* uses `seed + i` unless it names its own. |
 | `stitch` | `true` (default) joins the shots into one clip; `false` keeps only the first shot as the scene file and lists every shot separately. |
+| `output_width` / `output_height` | Delivery size, default **1080x1920**. The scene is scaled to cover and centre-cropped (never stretched) on the CPU. Send `0` for both to keep the Space's own size. |
+
+A running scene reports where it is:
+
+```json
+{"status": "running", "progress": {"shots_done": 1, "shot_count": 3}, "poll_after_s": 2}
+```
 
 Scene rules:
 
@@ -213,6 +220,18 @@ curl -X POST $BASE/v1/generate -H 'Content-Type: application/json' \
   gives the same frame and queues on ZeroGPU, so ffmpeg is the default.
 - A chained job reports `params.source: "frame"` and `params.source_ref: "<job_id>@<time>"`, so a
   sequence stays traceable.
+
+### Delivery size (conform)
+
+The Space renders 480x832; a channel master is 1080x1920. `/v1/shots` conforms the finished scene by
+default, and `/v1/generate` does it when you send `output_width`/`output_height`:
+
+- scale to **cover** the target, then **centre-crop** the excess. Never stretched: 480x832 (0.577) to
+  1080x1920 (0.5625) loses 28 px of width and no shape at all.
+- CPU work (ffmpeg), no GPU, no quota. The result says what happened:
+  `"conformed": {"width": 1080, "height": 1920, "mode": "cover_center_crop", "upscaled": true}`.
+- It is an **upscale**: the file meets the delivery spec, it does not add detail the Space did not
+  render. `upscaled: true` says so in every result.
 
 ### What `degraded` means
 

@@ -256,6 +256,10 @@ def _job_view(job: Dict[str, Any], request: Request) -> Dict[str, Any]:
         result = dict(job["result"])
         result["video_url"] = f"{base}/v1/jobs/{job['id']}/video"
         view["result"] = result
+    if job.get("params", {}).get("kind") == "scene":
+        shots = job["params"].get("shots") or []
+        done = len(job["params"].get("shot_jobs") or [])
+        view["progress"] = {"shots_done": done, "shot_count": len(shots)}
     if job.get("waiting_for"):
         view["waiting_for"] = job["waiting_for"]
         view["waiting_until"] = job.get("waiting_until")
@@ -425,6 +429,8 @@ async def generate(body: GenerateRequest, request: Request):
             retry_after=max(60, int(quota_snapshot["exhausted_until_unix"] - time.time())),
         )
     params, image = await asyncio.to_thread(normalize_request, body_dict, settings)
+    params["output_width"] = body.output_width
+    params["output_height"] = body.output_height
     job = state.store.create("still2motion", params, request.state.request_id, idem)
     await asyncio.to_thread(store_upload, state.data_dir, job["id"], image)
     await state.runner.submit(job["id"])
@@ -729,6 +735,8 @@ async def shots(body: ShotsRequest, request: Request):
         "seed": body.seed,
         "prompt": body.prompt,
         "stitch": bool(body.stitch),
+        "output_width": body.output_width or None,
+        "output_height": body.output_height or None,
         "source": source,
         "source_ref": source_ref,
     }

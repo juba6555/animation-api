@@ -97,6 +97,31 @@ def concat_clips(paths: List[str], out_path: str) -> Dict[str, Any]:
             pass
 
 
+def conform_clip(src_path: str, out_path: str, width: int, height: int) -> Dict[str, Any]:
+    """Bring a clip to a delivery size: scale to cover, then centre-crop. Never stretch.
+
+    The Space renders 480x832 (0.577), a 9:16 channel master is 1080x1920 (0.5625): covering and
+    centre-cropping loses 28 px of width and no shape at all. Stretching would distort every face,
+    which is why this is a crop. It is an upscale, not new detail — say so in the result.
+    """
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    vf = (
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height},setsar=1"
+    )
+    cmd = [
+        ffmpeg_bin(), "-v", "error", "-y", "-i", src_path, "-vf", vf,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", out_path,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, timeout=900, check=False)
+    if proc.returncode != 0 or not os.path.exists(out_path):
+        raise RuntimeError(
+            f"ffmpeg could not conform the clip: {(proc.stderr or b'')[:200].decode('utf-8', 'replace')}"
+        )
+    return {"width": width, "height": height, "mode": "cover_center_crop", "upscaled": True}
+
+
 def quota_snapshot(store: Any, settings: Any) -> Dict[str, Any]:
     """What this service can honestly say about the shared GPU allowance."""
     now = time.time()
@@ -104,14 +129,16 @@ def quota_snapshot(store: Any, settings: Any) -> Dict[str, Any]:
     runs = store.count_gpu_runs_since(day_start)
     per_run = settings.gpu_seconds_per_run_est
     used = runs * per_run
+    exhausted = bool(generative_blocked())
     declared_remaining = None
-    raw = (getattr(settings, "gpu_quota_remaining_s", "") or "").strip()
+    # The operator's reading belongs to the exhausted window. Once GPU_QUOTA_EXHAUSTED_UNTIL passes,
+    # both declarations expire on their own: nothing has to be cleaned up by hand.
+    raw = ((getattr(settings, "gpu_quota_remaining_s", "") or "").strip()) if exhausted else ""
     if raw:
         try:
             declared_remaining = float(raw)
         except ValueError:
             declared_remaining = None
-    exhausted = bool(generative_blocked())
     remaining = max(0, settings.gpu_daily_seconds_budget - used)
     if declared_remaining is not None:
         # the operator read the account page: that number wins over our own estimate

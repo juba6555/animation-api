@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.3.1 — 2026-12-16
+
+- **Delivery size for scenes.** `/v1/shots` conforms the finished scene to **1080x1920** by default
+  (scale to cover, centre-crop, never stretch) on the CPU, and returns a publish-ready file rather than
+  an intermediate. `/v1/generate` conforms when `output_width`/`output_height` are sent. Every result
+  carries `conformed: {width, height, mode, upscaled}`, and `upscaled: true` states plainly that this is
+  a resize, not new detail. `output_width/height: 0` keeps the Space's own size.
+- **Scene progress while it runs.** `GET /v1/jobs/{id}` on a scene now returns
+  `progress: {shots_done, shot_count}`, so a long scene is not a black box.
+- The operator-declared quota state expires by itself: once `GPU_QUOTA_EXHAUSTED_UNTIL` passes,
+  `GPU_QUOTA_REMAINING_S` is ignored, so nothing has to be cleaned up by hand after the reset.
+- 50 tests (2 new: the conform, and the progress field).
+
 ## Docs refresh — 2026-12-16 (no code change, version stays 0.3.0)
 
 - `KNOWN_ISSUES.md` rewritten against the live system: the old rows still said the public API was 2.5D

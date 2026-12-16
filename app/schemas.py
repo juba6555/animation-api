@@ -22,6 +22,11 @@ class GenerateRequest(BaseModel):
     height: int = Field(default=1280, description="Output height in pixels (even).")
     motion: str = Field(default="push_in", description="push_in | pull_out | pan_right | pan_left | handheld")
     seed: Optional[int] = Field(default=None, description="Deterministic seed; same seed + same input = same clip.")
+    output_width: Optional[int] = Field(
+        default=None,
+        description="Conform the finished clip to this width (CPU: cover + centre crop, never stretched).",
+    )
+    output_height: Optional[int] = Field(default=None, description="Conform height; send both or neither.")
     tier: str = Field(
         default="auto",
         description=(
@@ -60,6 +65,12 @@ class ShotsRequest(BaseModel):
     seed: Optional[int] = Field(default=None, description="Base seed; shot i uses seed + i when it has none.")
     prompt: Optional[str] = Field(default=None, description="Shared prompt used for every shot that has none.")
     stitch: bool = Field(default=True, description="Join the shots into one clip (ffmpeg, CPU only).")
+    output_width: Optional[int] = Field(
+        default=1080, description="Delivery width for the scene (default 1080). Send 0 to keep the Space's size."
+    )
+    output_height: Optional[int] = Field(
+        default=1920, description="Delivery height for the scene (default 1920). Send 0 to keep the Space's size."
+    )
     fps: int = Field(default=24, description="Only used by the deterministic tier.")
     width: int = Field(default=720, description="Only used by the deterministic tier.")
     height: int = Field(default=1280, description="Only used by the deterministic tier.")
@@ -78,6 +89,7 @@ class JobView(BaseModel):
     error: Optional[Dict[str, Any]] = None
     waiting_for: Optional[str] = None
     waiting_until: Optional[str] = None
+    progress: Optional[Dict[str, Any]] = None
     poll_after_s: Optional[int] = None
 
 

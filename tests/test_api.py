@@ -489,3 +489,48 @@ def test_quota_endpoint(client):
     body = client.get("/v1/quota").json()
     for key in ("exhausted", "remaining_s", "daily_budget_s", "anonymous_budget_s", "runs_used_today", "counted_from"):
         assert key in body
+
+
+def test_scene_conforms_to_delivery_size(client, png_b64):
+    """A scene comes back at 1080x1920 by default: cover + centre crop, never stretched."""
+    resp = client.post(
+        "/v1/shots",
+        json={
+            "image_base64": png_b64,
+            "prompts": ["a", "b"],
+            "duration_s": 1,
+            "tier": "still2motion",
+            "width": 240,
+            "height": 416,
+            "fps": 12,
+        },
+    )
+    assert resp.status_code == 202, resp.text
+    job = wait_for_job(client, resp.json()["job_id"], timeout=180)
+    assert job["status"] == "succeeded", job
+    result = job["result"]
+    assert result["conformed"]["mode"] == "cover_center_crop"
+    assert (result["width"], result["height"]) == (1080, 1920)
+    assert result["shots"][0]["duration_s"] == 1.0
+
+
+def test_scene_progress_is_visible(client, png_b64):
+    resp = client.post(
+        "/v1/shots",
+        json={"image_base64": png_b64, "prompts": ["a", "b"], "duration_s": 1, "tier": "still2motion", "width": 128, "height": 128, "fps": 12, "output_width": 0, "output_height": 0},
+    )
+    job_id = resp.json()["job_id"]
+    seen = None
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        job = client.get(f"/v1/jobs/{job_id}").json()
+        seen = job.get("progress")
+        if job["status"] in ("succeeded", "failed"):
+            break
+        time.sleep(0.2)
+    assert seen is not None, "a scene job must expose progress while it runs"
+    assert seen["shot_count"] == 2
+    assert 0 <= seen["shots_done"] <= 2
+    final = client.get(f"/v1/jobs/{job_id}").json()
+    assert final["status"] == "succeeded"
+    assert final["result"]["conformed"] is None  # output 0 = keep the source size

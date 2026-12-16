@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.4.2 — 2026-12-16 (the station's gate moves into its own process)
+## v0.4.2 — 2026-12-16 (the station's gate moves into its own process; tier 2.5d goes live)
 
 - **The gate code is untouched.** `verify_station()` and `flat_control_corr()` are called with the same
   arguments and the same thresholds; only the caller moved. The render writes the gate's inputs to a
@@ -15,6 +15,8 @@
   so the peak is the render, not the sum). With the app's ~85 MB, only 540x960 fits the 512 MB instance.
   The default render size is therefore 540x960 -> 1080x1920, and `upscaled: true` says so in every result.
 - The gate's numbers travel back in `result.gate` (corr, flat control, delta, thresholds, seconds).
+- **Deployed and opened**: build `a2d3db4`, first public call `job_1651e5e9706f4253` succeeded with
+  `gate.ok true` and `upscaled true` (540x960 -> 1080x1920), 93 s end to end on the free host.
 
 ## v0.4.1 — 2026-12-16 (vendored renderer moved to the station's v51)
 

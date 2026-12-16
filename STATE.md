@@ -1,8 +1,20 @@
 # STATE
 
-_Last updated: 2026-12-16 19:45 UTC by the 2.5d task agent._
+_Last updated: 2026-12-16 22:08 UTC by the 2.5d task agent._
 
 ## Current status
+
+tier 2.5d is LIVE, 2026-12-16 22:05 UTC (v0.4.2):
+- Render deploy `a2d3db4` built with onnxruntime + opencv-headless and both models baked in
+  (`depth_small.onnx` 99,060,839 bytes, `yunet.onnx` 232,589 bytes; the build log prints them).
+- First public call, `job_1651e5e9706f4253`: succeeded, 1080x1920 h264 30fps, 3.0 s, 8.5 MB,
+  `gate.ok true` (corr 0.6835 / flat control 0.1231 / delta 0.5604), `upscaled true`
+  (540x960 -> 1080x1920), `degraded false`, `gpu_seconds_used 0`. 93 s end to end on the free host
+  (depth 27 s, render 53 s, gate 12 s).
+- The tier is switched on with `ENABLE_2P5D=1` on the Render service. The station's v51 differential
+  gate runs in its own process (LOCAL PATCH 5) so the peak is the render (388 MB at 540x960), not the sum.
+- Renderer copy: `app/render/animate25d.py` md5 `1b349a5c84a13a4c9c2b56bcaef5423f`, upstream
+  `b1f8643d6493fac2f02a16d8540b37c5` (the station's v51). `221934e8` is retired; `app/render/VERSION` says so.
 
 tier 2.5d is built and paused, 2026-12-16 (v0.4.0):
 - The tier runs end to end (route, validation, silent or narrated wav, renderer, probe) and is switched

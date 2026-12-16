@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.3.3 — 2026-12-16
+
+- **Durability was silently broken since v0.2.2.** The Hub rejects binary files in a JSON commit
+  ("Your push was rejected because it contains binary files... use Xet"), so every clip upload returned
+  `400` and, because the clip rode in the same commit, the job record was rejected with it. Clips now
+  travel as base64 inside a `.b64` text file and decode back byte for byte. Verified against the real
+  Hub: commit accepted, record read back, restored clip identical to the original (293,309 bytes).
+- **A scene is capped at one shot on this host** (`MAX_SHOTS_PER_SCENE`, default 1). A 3-shot x 2 s scene
+  restarted the free 0.1-vCPU instance mid-render. Over the cap the API answers `422 TIER_TOO_HEAVY`
+  with the chain recipe (`/v1/jobs/{id}/frame` then `from_job`) instead of accepting work it cannot
+  finish. The multi-shot machinery stays for a host that can carry it.
+- Render and encode below the web server: the worker thread runs at `nice 10` and ffmpeg runs
+  `-threads 1`, so `/v1/jobs` polling keeps answering while a render is in flight.
+- 52 tests.
+
 ## v0.3.2 — 2026-12-16
 
 - **A scene conforms once, not per shot.** Child shots inherited `output_width`/`output_height`, so every

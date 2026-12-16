@@ -16,6 +16,8 @@ os.environ.setdefault("GENERATIVE_ENABLED", "false")
 os.environ.setdefault("PUBLIC_BASE_URL", "https://example.hf.space")
 # durability writes to the Hub: never from tests
 os.environ.setdefault("PERSIST_ENABLED", "false")
+# the free host caps a scene at one shot; the tests exercise the multi-shot machinery
+os.environ.setdefault("MAX_SHOTS_PER_SCENE", "8")
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 

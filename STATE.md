@@ -4,6 +4,16 @@ _Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET
 
 ## Current status
 
+Stability + durability, 2026-12-16 (v0.3.3):
+- Found in Render's log: `persist commit refused, status 400` since v0.2.2 — the Hub rejects binary
+  files in a JSON commit, so clips never landed and the record failed with them. Clips are now stored
+  as base64 text (`videos/<id>.mp4.b64`); verified against the real Hub end to end.
+- A 3-shot x 2 s scene restarted the free instance mid-render. `/v1/shots` now caps a scene at one shot
+  (`MAX_SHOTS_PER_SCENE=1`) and answers `422 TIER_TOO_HEAVY` with the manual chain recipe.
+- Worker renders at `nice 10` and ffmpeg at `-threads 1` so the API keeps answering during a render.
+- Open question: the restart cause (CPU starvation vs the 512 MB memory limit) is not stated in the
+  log; Render shows only "instance restarted".
+
 Scene conform fix, 2026-12-16 (v0.3.2):
 - Child shots no longer inherit `output_width/height`: only the finished scene is conformed, so a scene
   is upscaled once instead of twice.
@@ -54,7 +64,7 @@ Real Space call, 2026-12-16 (v0.2.0):
   `QuotaExhausted` -> backup Space tried once -> `auto` degrades with `GPU_QUOTA_EXHAUSTED`, strict
   `generative` parks the job (`waiting_for: gpu_quota`) and the requeue loop retries it.
 
-**v0.3.2.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.3.3.** Public base URL: https://animation-api-07sq.onrender.com
 
 Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
 - Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest

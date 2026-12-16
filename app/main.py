@@ -269,6 +269,14 @@ def _job_view(job: Dict[str, Any], request: Request) -> Dict[str, Any]:
     return view
 
 
+def _max_shots_per_scene() -> int:
+    """Read at request time so an operator (or a test) can raise it without a rebuild."""
+    try:
+        return max(1, int(os.getenv("MAX_SHOTS_PER_SCENE", str(settings.max_shots_per_scene))))
+    except ValueError:
+        return settings.max_shots_per_scene
+
+
 def _job_video_path(state: Any, job_id: str) -> str:
     return os.path.join(state.data_dir, "videos", f"{job_id}.mp4")
 
@@ -675,6 +683,24 @@ async def shots(body: ShotsRequest, request: Request):
         shot_defs = [{"prompt": body.prompt}]
     if not shot_defs:
         raise APIError(ErrorCode.INVALID_INPUT, "send prompts[] or shots[]", status=422, details={"field": "prompts"})
+    cap = _max_shots_per_scene()
+    if len(shot_defs) > cap:
+        raise APIError(
+            ErrorCode.TIER_TOO_HEAVY,
+            f"this deployment renders at most {cap} shot per scene",
+            status=422,
+            details={
+                "max_shots": cap,
+                "why": "the free host has 0.1 vCPU; several shots in one job starve the API and the "
+                "instance restarts mid-scene",
+                "use_instead": "one shot per call, chained with POST /v1/jobs/{id}/frame and from_job",
+                "chain_example": {
+                    "step1": {"POST": "/v1/shots", "body": {"image_base64": "...", "prompts": ["shot 1"]}},
+                    "step2": {"POST": "/v1/jobs/<job_id>/frame", "body": {}},
+                    "step3": {"POST": "/v1/generate", "body": {"from_job": "<job_id>", "prompt": "shot 2"}},
+                },
+            },
+        )
     if len(shot_defs) > scene.MAX_SHOTS:
         raise APIError(
             ErrorCode.INVALID_INPUT,

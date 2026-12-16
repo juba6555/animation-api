@@ -249,6 +249,12 @@ class Runner:
         return age < self.settings.gpu_quota_max_wait_s
 
     def _execute(self, job_id: str) -> None:
+        # Render and encode below the web server's priority: on 0.1 vCPU a busy render must not starve
+        # /v1/jobs polling (nice is per-thread on Linux, so only this worker is deprioritised).
+        try:
+            os.nice(10)
+        except OSError:
+            pass
         job = self.store.get(job_id)
         if not job:
             return

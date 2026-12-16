@@ -59,12 +59,13 @@ def save_job(job: Dict[str, Any], video_path: Optional[str] = None) -> bool:
         }
     ]
     if video_path and os.path.exists(video_path) and os.path.getsize(video_path) <= MAX_VIDEO_BYTES:
+        # The Hub rejects binary blobs in a JSON commit ("use Xet"), so the clip travels as base64
+        # inside a .b64 text file: same endpoint, no binary, and it decodes back byte for byte.
         with open(video_path, "rb") as fh:
             files.append(
                 {
-                    "path": f"videos/{job['id']}.mp4",
+                    "path": f"videos/{job['id']}.mp4.b64",
                     "content": base64.b64encode(fh.read()).decode(),
-                    "encoding": "base64",
                 }
             )
     payload = {"summary": f"job {job['id']} {job.get('status')}", "files": files}
@@ -112,14 +113,20 @@ def fetch_video(job_id: str, dest_path: str) -> bool:
     try:
         with httpx.Client(timeout=60.0, follow_redirects=True) as client:
             resp = client.get(
-                f"https://huggingface.co/datasets/{_repo()}/resolve/main/videos/{job_id}.mp4",
+                f"https://huggingface.co/datasets/{_repo()}/resolve/main/videos/{job_id}.mp4.b64",
                 headers=_headers(),
             )
         if resp.status_code >= 400 or not resp.content:
             return False
+        try:
+            data = base64.b64decode(resp.content)
+        except (ValueError, base64.binascii.Error):
+            return False
+        if not data:
+            return False
         os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
         with open(dest_path, "wb") as fh:
-            fh.write(resp.content)
+            fh.write(data)
         return True
     except Exception:  # noqa: BLE001
         return False

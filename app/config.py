@@ -26,7 +26,7 @@ def _float(name: str, default: float) -> float:
 
 @dataclass(frozen=True)
 class Settings:
-    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.3.2"))
+    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.3.3"))
     data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "/data"))
 
     # generation limits
@@ -78,6 +78,9 @@ class Settings:
     gpu_anonymous_seconds_budget: int = field(default_factory=lambda: _int("GPU_ANONYMOUS_SECONDS_BUDGET", 120))
     gpu_seconds_per_run_est: int = field(default_factory=lambda: _int("GPU_SECONDS_PER_RUN_EST", 57))
     scene_timeout_s: int = field(default_factory=lambda: _int("SCENE_TIMEOUT_S", 1800))
+    # 0.1 vCPU cannot render several shots in one job without starving the API, so the free host
+    # caps a scene at one shot. Raise this only on a host that can carry it.
+    max_shots_per_scene: int = field(default_factory=lambda: _int("MAX_SHOTS_PER_SCENE", 1))
     # Operator-declared quota state. HF has no API for the ZeroGPU remainder, so the operator records
     # what the account page says; the API refuses generative work up front instead of discovering the
     # refusal at the Space. Clear both when the allowance resets.

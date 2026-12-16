@@ -562,3 +562,23 @@ def test_scene_conforms_once_not_per_shot(client, png_b64):
         assert "conformed" not in shot["result"]
         if index > 0:
             assert shot["params"]["source"] == "frame", "shot N must start on shot N-1's last frame"
+
+
+def test_shots_refuses_multi_shot_scenes_on_the_free_host(client, png_b64, monkeypatch):
+    """0.1 vCPU cannot carry several shots in one job: refuse clearly instead of dying mid-scene."""
+    monkeypatch.setenv("MAX_SHOTS_PER_SCENE", "1")
+    resp = client.post(
+        "/v1/shots",
+        json={"image_base64": png_b64, "prompts": ["a", "b"], "duration_s": 1, "tier": "still2motion"},
+    )
+    assert resp.status_code == 422, resp.text
+    err = resp.json()["error"]
+    assert err["code"] == "TIER_TOO_HEAVY"
+    assert err["details"]["max_shots"] == 1
+    assert "from_job" in err["details"]["use_instead"]
+    # one shot is still fine
+    ok = client.post(
+        "/v1/shots",
+        json={"image_base64": png_b64, "prompts": ["a"], "duration_s": 1, "tier": "still2motion", "width": 128, "height": 128, "fps": 12, "output_width": 0, "output_height": 0},
+    )
+    assert ok.status_code == 202, ok.text

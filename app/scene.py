@@ -80,10 +80,10 @@ def concat_clips(paths: List[str], out_path: str) -> Dict[str, Any]:
 
         size = _probe_size(paths[0]) or (480, 832)
         reencode_cmd = [
-            ffmpeg_bin(), "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
+            ffmpeg_bin(), "-v", "error", "-y", "-threads", "1", "-f", "concat", "-safe", "0", "-i", list_path,
             "-vf", f"scale={size[0]}:{size[1]}:force_original_aspect_ratio=decrease,"
                    f"pad={size[0]}:{size[1]}:(ow-iw)/2:(oh-ih)/2,setsar=1",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "1",
             "-movflags", "+faststart", out_path,
         ]
         proc = subprocess.run(reencode_cmd, capture_output=True, timeout=600, check=False)
@@ -110,8 +110,8 @@ def conform_clip(src_path: str, out_path: str, width: int, height: int) -> Dict[
         f"crop={width}:{height},setsar=1"
     )
     cmd = [
-        ffmpeg_bin(), "-v", "error", "-y", "-i", src_path, "-vf", vf,
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        ffmpeg_bin(), "-v", "error", "-y", "-threads", "1", "-i", src_path, "-vf", vf,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", "1",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart", out_path,
     ]
     proc = subprocess.run(cmd, capture_output=True, timeout=900, check=False)

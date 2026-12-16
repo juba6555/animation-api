@@ -1,5 +1,13 @@
 # Changelog
 
+## Docs refresh — 2026-12-16 (no code change, version stays 0.3.0)
+
+- `KNOWN_ISSUES.md` rewritten against the live system: the old rows still said the public API was 2.5D
+  only and that the GPU path did not exist, which stopped being true when the real Space call landed.
+  The quota row now carries the recorded numbers (300 GPU-s/day signed in, 120 s anonymous, ~57 s booked
+  per 3 s clip, plus the per-day run cap) and the early-refusal behaviour.
+- `STATE.md` "Next step" replaced: it still described v0.1.0 follow-ups.
+
 ## v0.3.0 — 2026-12-16
 
 - **`POST /v1/shots`: a whole scene in one call.** One plate plus `prompts[]` (or per-shot `shots[]`),

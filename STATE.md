@@ -279,18 +279,17 @@ queue and GPU allocation, which we cannot schedule from here.
 Change shipped: the Space client and its discovered endpoint are cached per (space, token) for 15
 minutes, so every call after the first skips the 0.8 s setup. Cache is dropped on any error.
 
-## Next step
+## Next step (v0.3.0, 2026-12-16)
 
-Nothing is open for v0.1.0. Optional follow-ups:
-
-1. Set the GitHub repo variable `API_BASE=https://animation-api-07sq.onrender.com` so the scheduled
-   uptime probe in `.github/workflows/ci.yml` runs against the live service.
-2. Confirm CI is green on the pushed commit; if the workflow does not trigger, check the PAT's
-   `workflow` scope (it has it) and the Actions tab.
-3. Try at most two candidate Spaces that return a video file and are not on ZeroGPU (main is sending
-   the exploration catalog). If both fail or spend our quota: generative stays operator-only and the
-   docs already say so.
-4. Optional: a keep-warm ping during working hours so the free instance does not cold-start.
+1. **Tomorrow morning, before any generative work:** the allowance resets ~06:18 EET (unix 1797481080).
+   Clear `GPU_QUOTA_EXHAUSTED_UNTIL` and `GPU_QUOTA_REMAINING_S` in Render's Environment and redeploy,
+   otherwise `tier=generative` keeps answering `503 GPU_QUOTA_EXHAUSTED`.
+2. The station's daily agent has the `/v1/shots` documentation; the first real scene it runs is the
+   proof that matters (parking/resume mid-scene has only been unit-tested, not yet seen live).
+3. Not done, in rough value order: a conform step (upscale/reframe the Space's 480x832 output to the
+   episode's 1080x1920, CPU only), audio, and a scene-level progress field (`shots_done / shot_count`)
+   on the job view while it runs.
+4. Keep-warm during working hours is still unbuilt; the 6-hourly CI probe is the only pinger.
 
 ## Decisions log
 

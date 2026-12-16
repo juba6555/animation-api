@@ -5,7 +5,7 @@
 - **The gate code is untouched.** `verify_station()` and `flat_control_corr()` are called with the same
   arguments and the same thresholds; only the caller moved. The render writes the gate's inputs to a
   small `.npz` (`--gate-dump`, LOCAL PATCH 5a) and a second process runs them (`--gate-only`, 5b) and
-  prints one `GATEJSON` line. Local copy md5 `221934e87b45a27da17b9a0703677427`.
+  prints one `GATEJSON` line. Local copy md5 `1b349a5c84a13a4c9c2b56bcaef5423f`.
 - **Same verdict, measured both ways** on the ep23 scholar plate: inline `corr +0.704 / flat +0.128 /
   delta +0.576`; isolated `corr +0.7038 / flat +0.1275 / delta +0.5763`.
 - **A gate that cannot run fails the job** (`GATE_UNAVAILABLE`): no verdict is never a pass. A gate that

@@ -4,6 +4,14 @@ _Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET
 
 ## Current status
 
+Shot chaining, 2026-12-16 (v0.2.1):
+- `POST /v1/jobs/{id}/frame` -> base64 PNG of any frame (default: the last one), pulled by ffmpeg on
+  our CPU (`engine: "local"`), so a hand-off costs no GPU. `engine: "space"` uses `/extract_frame`.
+- `POST /v1/generate` accepts `from_job` + `from_timestamp_s` instead of an image, so clip N+1 starts
+  from clip N's last frame. Exclusive with `image_url`/`image_base64`.
+- Decided: the station has first claim on the ZeroGPU allowance; camera moves stay on `still2motion`;
+  the generative tier is kept for shots with performance in them.
+
 Real Space call, 2026-12-16 (v0.2.0):
 - `app/render/generative.py` now pins `/generate_video` on the primary Space and the backup, with the
   parameters read from each Space's `view_api` (the names in the brief, `image`/`inference_steps`, are
@@ -15,7 +23,7 @@ Real Space call, 2026-12-16 (v0.2.0):
   `QuotaExhausted` -> backup Space tried once -> `auto` degrades with `GPU_QUOTA_EXHAUSTED`, strict
   `generative` parks the job (`waiting_for: gpu_quota`) and the requeue loop retries it.
 
-**v0.2.0.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.2.1.** Public base URL: https://animation-api-07sq.onrender.com
 
 Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
 - Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest

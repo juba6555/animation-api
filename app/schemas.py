@@ -6,6 +6,14 @@ from pydantic import BaseModel, Field
 
 class GenerateRequest(BaseModel):
     image_url: Optional[str] = Field(default=None, description="Public http(s) URL of a still image (png/jpg/webp).")
+    from_job: Optional[str] = Field(
+        default=None,
+        description="Chain a shot: use a frame of this finished job's clip as the input image.",
+    )
+    from_timestamp_s: Optional[float] = Field(
+        default=None,
+        description="With from_job: which frame to take. Omit for the last frame (the usual chain).",
+    )
     image_base64: Optional[str] = Field(default=None, description="Base64 (optionally data: URI) still image.")
     prompt: Optional[str] = Field(default=None, description="Optional description of the shot; recorded, not used for pixels.")
     duration_s: float = Field(default=5.0, description="Clip length in seconds.")
@@ -65,6 +73,26 @@ class Limits(BaseModel):
     queue: Dict[str, Any]
     retention: Dict[str, Any]
     notes: List[str] = []
+
+
+class FrameRequest(BaseModel):
+    timestamp_s: Optional[float] = Field(
+        default=None, description="Seconds into the clip. Omit for the last frame."
+    )
+    engine: str = Field(
+        default="local",
+        description="local (ffmpeg, no GPU, no quota) | space (the Space's /extract_frame, queues on ZeroGPU)",
+    )
+
+
+class FrameResult(BaseModel):
+    job_id: str
+    timestamp_s: Optional[float] = None
+    engine: str
+    media_type: str
+    bytes: int
+    image_base64: str
+    next_step: Dict[str, Any] = {}
 
 
 class WarmupResult(BaseModel):

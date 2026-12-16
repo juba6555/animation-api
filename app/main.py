@@ -1,5 +1,6 @@
 """Public animation API: FastAPI app, async jobs, structured errors, honest limits."""
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -18,10 +19,20 @@ from .config import settings
 from .errors import APIError, ErrorCode
 from .logging_setup import configure_logging
 from .ratelimit import TokenBucketLimiter
+from . import frames
 from .render import generative, still2motion
 from .render.probe import ffmpeg_bin, ffprobe_bin
 from .runner import Runner
-from .schemas import GenerateRequest, JobAccepted, JobView, Limits, ModelInfo, WarmupResult
+from .schemas import (
+    FrameRequest,
+    FrameResult,
+    GenerateRequest,
+    JobAccepted,
+    JobView,
+    Limits,
+    ModelInfo,
+    WarmupResult,
+)
 from .store import JobStore, iso
 from .validate import normalize_request, store_upload
 
@@ -253,6 +264,29 @@ def _job_view(job: Dict[str, Any], request: Request) -> Dict[str, Any]:
     return view
 
 
+def _job_video_path(state: Any, job_id: str) -> str:
+    return os.path.join(state.data_dir, "videos", f"{job_id}.mp4")
+
+
+def _frame_from_job(state: Any, job_id: str, timestamp_s: Optional[float]) -> bytes:
+    """Read a frame out of a finished job's clip, for chaining. CPU only, no GPU, no quota."""
+    job = state.store.get(job_id)
+    if not job:
+        raise APIError(ErrorCode.JOB_NOT_FOUND, f"no job {job_id} to take a frame from", status=404)
+    if job["status"] != "succeeded":
+        raise APIError(
+            ErrorCode.JOB_NOT_READY,
+            f"job {job_id} is {job['status']}; wait for it to succeed before chaining from it",
+            status=409,
+            details={"status": job["status"]},
+            retry_after=2,
+        )
+    path = _job_video_path(state, job_id)
+    if not os.path.exists(path):
+        raise APIError(ErrorCode.JOB_EXPIRED, "that clip expired; its frames are gone", status=410)
+    return frames.extract_frame(path, timestamp_s)
+
+
 # ---------------------------------------------------------------- endpoints
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def index():
@@ -349,7 +383,20 @@ async def generate(body: GenerateRequest, request: Request):
             retry_after=5,
         )
 
-    params, image = await asyncio.to_thread(normalize_request, body.model_dump(), settings)
+    body_dict = body.model_dump()
+    if body_dict.get("from_job") and (body_dict.get("image_url") or body_dict.get("image_base64")):
+        raise APIError(
+            ErrorCode.IMAGE_REQUIRED,
+            "send exactly one of image_url, image_base64 or from_job",
+            status=422,
+            details={"field": "from_job"},
+        )
+    if body_dict.get("from_job"):
+        body_dict["_from_job_image"] = await asyncio.to_thread(
+            _frame_from_job, state, body_dict["from_job"], body_dict.get("from_timestamp_s")
+        )
+        body_dict["source_ref"] = f"{body_dict['from_job']}@{body_dict.get('from_timestamp_s', 'last')}"
+    params, image = await asyncio.to_thread(normalize_request, body_dict, settings)
     job = state.store.create("still2motion", params, request.state.request_id, idem)
     await asyncio.to_thread(store_upload, state.data_dir, job["id"], image)
     await state.runner.submit(job["id"])
@@ -395,6 +442,54 @@ async def get_video(job_id: str, request: Request):
     if not os.path.exists(path):
         raise APIError(ErrorCode.JOB_EXPIRED, "video expired; results are kept for a limited time", status=410)
     return FileResponse(path, media_type="video/mp4", filename=f"{job_id}.mp4")
+
+
+@app.post("/v1/jobs/{job_id}/frame", response_model=FrameResult)
+async def job_frame(job_id: str, body: FrameRequest, request: Request):
+    """One frame of a finished clip, ready to be fed back into POST /v1/generate as the next shot."""
+    state = request.app.state
+    engine = (body.engine or "local").lower()
+    if engine not in ("local", "space"):
+        raise APIError(ErrorCode.INVALID_INPUT, "engine must be local or space", status=422)
+    job = state.store.get(job_id)
+    if not job:
+        raise APIError(ErrorCode.JOB_NOT_FOUND, f"no job {job_id}", status=404)
+    if job["status"] != "succeeded":
+        raise APIError(
+            ErrorCode.JOB_NOT_READY,
+            f"job is {job['status']}",
+            status=409,
+            details={"status": job["status"]},
+            retry_after=2,
+        )
+    path = _job_video_path(state, job_id)
+    if not os.path.exists(path):
+        raise APIError(ErrorCode.JOB_EXPIRED, "clip expired; its frames are gone", status=410)
+
+    if engine == "space":
+        out = os.path.join(state.data_dir, "frames", f"{job_id}_{body.timestamp_s or 'last'}.png")
+        got = await asyncio.to_thread(
+            generative.extract_frame, path, body.timestamp_s if body.timestamp_s is not None else 0.0, out
+        )
+        if not got:
+            raise APIError(ErrorCode.GENERATIVE_FAILED, "the Space could not extract a frame", status=502)
+        with open(got, "rb") as fh:
+            data = fh.read()
+    else:
+        data = await asyncio.to_thread(frames.extract_frame, path, body.timestamp_s)
+
+    return {
+        "job_id": job_id,
+        "timestamp_s": body.timestamp_s,
+        "engine": engine,
+        "media_type": "image/png",
+        "bytes": len(data),
+        "image_base64": base64.b64encode(data).decode(),
+        "next_step": {
+            "how": "POST /v1/generate with from_job and (optionally) from_timestamp_s, or with this image_base64",
+            "chain": {"from_job": job_id, "from_timestamp_s": body.timestamp_s},
+        },
+    }
 
 
 @app.delete("/v1/jobs/{job_id}")

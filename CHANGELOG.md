@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.1 — 2026-12-16
+
+- **Shot chaining.** `POST /v1/jobs/{job_id}/frame` returns a frame of a finished clip as a base64 PNG,
+  and `POST /v1/generate` accepts `from_job` (+ optional `from_timestamp_s`) to use that frame as the
+  next shot's input image. `from_job` is exclusive with `image_url`/`image_base64`.
+- The frame is pulled with ffmpeg on our own CPU (`engine: "local"`, the default): no GPU, no quota, and
+  it works even when the ZeroGPU allowance is spent. `engine: "space"` calls the Spaces'
+  `/extract_frame` for parity. Asking for a moment past the last frame returns the last frame.
+- A chained job records `params.source: "frame"` and `params.source_ref: "<job_id>@<time>"`.
+- 43 tests (3 new: frame + chain, unknown/unfinished job errors, two image sources rejected).
+
 ## v0.2.0 — 2026-12-16
 
 - **The generative tier now calls the real Space API instead of discovering an endpoint at runtime.**

@@ -96,12 +96,13 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
     """Validate the payload, return (params, image_bytes)."""
     image_url = body.get("image_url")
     image_b64 = body.get("image_base64")
-    if bool(image_url) == bool(image_b64):
+    from_job = body.get("from_job")
+    if sum(1 for x in (image_url, image_b64, from_job) if x) != 1:
         raise _fail(
             ErrorCode.IMAGE_REQUIRED,
-            "send exactly one of image_url or image_base64",
+            "send exactly one of image_url, image_base64 or from_job",
             "image_url",
-            hint="This deployment animates a still image; text-to-video needs a generative GPU tier.",
+            hint="from_job chains a shot: it uses a frame of an earlier job's clip as the input image.",
         )
 
     duration = float(body.get("duration_s", 5.0))
@@ -157,7 +158,12 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
         except (TypeError, ValueError):
             raise _fail(ErrorCode.INVALID_INPUT, "seed must be an integer", "seed")
 
-    image = fetch_image_bytes(image_url, settings) if image_url else decode_base64_image(image_b64, settings)
+    if from_job:
+        image = body.get("_from_job_image")
+        if not image:
+            raise _fail(ErrorCode.IMAGE_FETCH_FAILED, f"could not read a frame from job {from_job}", "from_job")
+    else:
+        image = fetch_image_bytes(image_url, settings) if image_url else decode_base64_image(image_b64, settings)
 
     params = {
         "duration_s": duration,
@@ -168,8 +174,8 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
         "seed": seed,
         "prompt": prompt,
         "tier": tier,
-        "source": "url" if image_url else "base64",
-        "source_ref": (image_url or "")[:300],
+        "source": "frame" if from_job else ("url" if image_url else "base64"),
+        "source_ref": (str(body.get("source_ref") or "") or (image_url or ""))[:300],
     }
     return params, image
 

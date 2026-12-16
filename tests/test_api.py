@@ -375,3 +375,40 @@ def test_quota_refusal_spends_no_run(client, png_b64, monkeypatch):
     assert job["status"] == "succeeded"
     assert job["result"]["degraded"] is True
     assert store.count_gpu_runs_since(0) == before
+
+
+def test_frame_extraction_and_chaining(client, png_b64):
+    """A finished clip yields a frame, and that frame can seed the next shot with from_job."""
+    import base64 as b64
+
+    first = client.post("/v1/generate", json={"image_base64": png_b64, **FAST}).json()["job_id"]
+    assert wait_for_job(client, first)["status"] == "succeeded"
+
+    frame = client.post(f"/v1/jobs/{first}/frame", json={})
+    assert frame.status_code == 200, frame.text
+    body = frame.json()
+    assert body["engine"] == "local"
+    assert body["media_type"] == "image/png"
+    assert body["bytes"] > 100
+    assert b64.b64decode(body["image_base64"])[:4] == b"\x89PNG"
+    assert body["next_step"]["chain"]["from_job"] == first
+
+    mid = client.post(f"/v1/jobs/{first}/frame", json={"timestamp_s": 0.5})
+    assert mid.status_code == 200 and mid.json()["timestamp_s"] == 0.5
+
+    nxt = client.post("/v1/generate", json={"from_job": first, "duration_s": 1, "fps": 12, "width": 128, "height": 128, "tier": "still2motion"})
+    assert nxt.status_code == 202, nxt.text
+    job = wait_for_job(client, nxt.json()["job_id"])
+    assert job["status"] == "succeeded"
+    assert job["params"]["source"] == "frame"
+
+
+def test_frame_rejects_unknown_and_unfinished_jobs(client):
+    assert client.post("/v1/jobs/job_doesnotexist/frame", json={}).status_code == 404
+    assert client.post("/v1/generate", json={"from_job": "job_doesnotexist", "tier": "still2motion"}).status_code == 404
+
+
+def test_generate_rejects_two_image_sources(client, png_b64):
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, "from_job": "job_x", **FAST})
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "IMAGE_REQUIRED"

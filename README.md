@@ -98,6 +98,7 @@ fails. `/v1/models` and `/v1/limits` say all of this in machine-readable form.
 | `/v1/generate` | POST | Accepts the job, returns `202` with `job_id` and `status_url`. `202` is not "done": poll. |
 | `/v1/jobs/{job_id}` | GET | Job state: `queued`, `running`, `succeeded`, `failed`, `canceled`, plus `result` or `error`. |
 | `/v1/jobs/{job_id}/video` | GET | The MP4. `409 JOB_NOT_READY` while the job is running, `410 JOB_EXPIRED` after retention. |
+| `/v1/jobs/{job_id}/frame` | POST | One frame of a finished clip, as base64 PNG. `engine: "local"` (default) uses ffmpeg on our CPU: no GPU, no quota. `engine: "space"` uses the Space's `/extract_frame`. |
 | `/v1/jobs/{job_id}` | DELETE | Cancels a queued job. A running render cannot be canceled (`409`). |
 | `/v1/models` | GET | Tiers and whether each is available right now. |
 | `/v1/limits` | GET | Live limits, queue depth, and the generative tier's quota state. |
@@ -126,6 +127,33 @@ fails. `/v1/models` and `/v1/limits` say all of this in machine-readable form.
 - `motion`: `push_in`, `pull_out`, `pan_right`, `pan_left`, `handheld` — used only by `still2motion`.
 - `seed` makes the deterministic tier reproducible byte for byte.
 - Send `Idempotency-Key: <your key>` so a retry returns the original job instead of a second render.
+
+### Chaining shots (frame hand-off)
+
+A sequence is built one clip at a time: take the last frame of clip N and feed it to clip N+1, so the
+face, the light and the framing carry over without a new generation.
+
+```bash
+# 1) one clip
+curl -X POST $BASE/v1/generate -H 'Content-Type: application/json' \
+  -d '{"image_base64":"...","duration_s":3,"tier":"generative"}'
+
+# 2) its last frame (ffmpeg on our CPU: no GPU, no quota)
+curl -X POST $BASE/v1/jobs/<job_id>/frame -H 'Content-Type: application/json' -d '{}'
+# -> {"job_id":"...","timestamp_s":null,"engine":"local","media_type":"image/png",
+#     "bytes":42350,"image_base64":"...","next_step":{"chain":{"from_job":"<job_id>"}}}
+
+# 3) the next shot, seeded by that frame
+curl -X POST $BASE/v1/generate -H 'Content-Type: application/json' \
+  -d '{"from_job":"<job_id>","from_timestamp_s":2.9,"prompt":"he turns toward the door","duration_s":3,"tier":"generative"}'
+```
+
+- `from_job` is exclusive with `image_url`/`image_base64`: exactly one image source per request.
+- `from_timestamp_s` picks the moment; omit it for the last frame, which is the usual hand-off.
+- `engine: "space"` on the frame endpoint calls the Space's own `/extract_frame` instead of ffmpeg. It
+  gives the same frame and queues on ZeroGPU, so ffmpeg is the default.
+- A chained job reports `params.source: "frame"` and `params.source_ref: "<job_id>@<time>"`, so a
+  sequence stays traceable.
 
 ### What `degraded` means
 

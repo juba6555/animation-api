@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.4.2 — 2026-12-16 (the station's gate moves into its own process)
+
+- **The gate code is untouched.** `verify_station()` and `flat_control_corr()` are called with the same
+  arguments and the same thresholds; only the caller moved. The render writes the gate's inputs to a
+  small `.npz` (`--gate-dump`, LOCAL PATCH 5a) and a second process runs them (`--gate-only`, 5b) and
+  prints one `GATEJSON` line. Local copy md5 `221934e87b45a27da17b9a0703677427`.
+- **Same verdict, measured both ways** on the ep23 scholar plate: inline `corr +0.704 / flat +0.128 /
+  delta +0.576`; isolated `corr +0.7038 / flat +0.1275 / delta +0.5763`.
+- **A gate that cannot run fails the job** (`GATE_UNAVAILABLE`): no verdict is never a pass. A gate that
+  runs and refuses the plate fails it too (`PLATE_FLAT_SHOT` with the three numbers in the error).
+- **Measured memory, whole process tree, gate isolated** (this is the number that decides the tier):
+  render 487 MB at 720x1280, 441 MB at 640x1136, 388 MB at 540x960; the gate process 104 MB (sequential,
+  so the peak is the render, not the sum). With the app's ~85 MB, only 540x960 fits the 512 MB instance.
+  The default render size is therefore 540x960 -> 1080x1920, and `upscaled: true` says so in every result.
+- The gate's numbers travel back in `result.gate` (corr, flat control, delta, thresholds, seconds).
+
 ## v0.4.1 — 2026-12-16 (vendored renderer moved to the station's v51)
 
 - **Renderer = the station's v51**, `animate25d-725e8eec.py`, md5 `b1f8643d6493fac2f02a16d8540b37c5`

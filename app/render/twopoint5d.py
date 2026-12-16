@@ -7,6 +7,7 @@ Memory is the binding limit on this host (512 MB total), so the depth model is w
 process first (--depth-only, ~320 MB peak) and the render then runs from the cached depth map
 (~370 MB peak at 720x1280). Both run one at a time, below the web server's priority.
 """
+import json
 import logging
 import os
 import subprocess
@@ -120,6 +121,40 @@ def convert_audio(src: str, path: str, duration_s: float) -> str:
     return path
 
 
+def _run_gate(npz_path: str, plate_path: str, timeout_s: float) -> Dict[str, Any]:
+    """Run the station's gate on the render's own inputs. No gate, no clip: a broken gate fails the job."""
+    if not os.path.exists(npz_path):
+        raise RuntimeError("GATE_UNAVAILABLE: the render wrote no gate inputs")
+    started = time.time()
+    env = os.environ.copy()
+    env["ANIMATE_MODELS_DIR"] = env.get("ANIMATE_MODELS_DIR") or DEFAULT_MODELS_DIR
+    env.setdefault("OMP_NUM_THREADS", "1")
+    try:
+        proc = subprocess.run(
+            [sys.executable, SCRIPT, plate_path, "--gate-only", npz_path],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=max(30.0, timeout_s),
+            preexec_fn=lambda: os.nice(10),
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("GATE_UNAVAILABLE: the gate did not finish in %ds" % int(timeout_s))
+    out = (proc.stdout or b"").decode("utf-8", "replace")
+    for line in out.splitlines():
+        if line.startswith("GATEJSON "):
+            try:
+                payload = json.loads(line[len("GATEJSON "):])
+            except ValueError:
+                raise RuntimeError("GATE_UNAVAILABLE: the gate printed unreadable output")
+            payload["seconds"] = round(time.time() - started, 1)
+            if proc.returncode not in (0, 1):
+                raise RuntimeError("GATE_UNAVAILABLE: the gate exited %d" % proc.returncode)
+            return payload
+    tail = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-3:]
+    raise RuntimeError("GATE_UNAVAILABLE: no gate verdict (exit %d) %s" % (proc.returncode, " | ".join(tail))[:400])
+
+
 def render(
     plate_path: str,
     wav_path: str,
@@ -155,12 +190,16 @@ def render(
     if budget <= 30:
         raise TimeoutError("depth pass left no time for the render")
     # 2) the render itself, scaled to the delivery size in the same ffmpeg pass (one encode)
+    gate_npz = out_path + ".gate.npz"
     cmd = [
         sys.executable, SCRIPT, plate_path, wav_path, out_path,
         "--dur", f"{duration_s:.3f}",
         "--dolly", f"{dolly:.3f}",
         "--res", f"{render_w}x{render_h}",
         "--out-res", f"{out_w}x{out_h}",
+        # the station's differential gate runs in its own process (see LOCAL PATCH 5): the render hands it
+        # its exact inputs instead of running it beside the render buffers
+        "--gate-dump", gate_npz,
     ]
     if steady:
         cmd.append("--steady")
@@ -171,6 +210,20 @@ def render(
     render_s, warnings = _run(cmd, budget, "render")
     if not os.path.exists(out_path) or os.path.getsize(out_path) < 10_000:
         raise RuntimeError("the renderer finished without a usable file")
+    # 3) the station's gate, alone. A gate that cannot run is a failure, never a pass.
+    gate = _run_gate(gate_npz, plate_path, min(budget - render_s, 300.0))
+    try:
+        os.remove(gate_npz)
+    except OSError:
+        pass
+    if not gate.get("ok"):
+        raise PlateRejected(
+            "PLATE_FLAT_SHOT",
+            "the station's differential gate refused this plate: the move does not beat a flat zoom of the "
+            "same plate (needs corr >= %.2f and a %.2f margin over the analytic flat control)"
+            % (gate.get("min_corr", 0.30), gate.get("min_delta", 0.15)),
+            {"gate": gate},
+        )
     return {
         "engine": "2.5d",
         "render_res": f"{render_w}x{render_h}",
@@ -187,5 +240,6 @@ def render(
         # v51's own warning (it asks for --steady --clean when the camera move must be judged cleanly);
         # passed through verbatim instead of swallowed
         "renderer_warnings": warnings,
-        "gate": "station differential gate (corr>=0.30 and corr-analytic flat control>=0.15), passed",
+        "gate": gate,
+        "gate_note": "the station's differential gate ran in its own process on the finished clip (corr>=0.30 and a 0.15 margin over the analytic flat control)",
     }

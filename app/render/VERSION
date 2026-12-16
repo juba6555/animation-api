@@ -1,7 +1,8 @@
 animate25d.py
 version: v51
 upstream_md5: b1f8643d6493fac2f02a16d8540b37c5   (the station's file, /downloads/animate25d-725e8eec.py, 103,979 bytes)
-local_md5: 59dabb8798164d560e796f2a1acd0759      (this copy, after LOCAL PATCH 1-4; see the header of animate25d.py)
-date: 2026-12-16 21:50 EET
-note: LOCAL PATCH 1 --res, 2 --out-res, 3 --depth-only, 4 ANIMATE_MODELS_DIR. Behaviour of the station's
-      differential gate (--verify) is untouched.
+local_md5: 221934e87b45a27da17b9a0703677427      (this copy, after LOCAL PATCH 1-5; see the header of animate25d.py)
+date: 2026-12-16 21:56 EET
+note: 1 --res, 2 --out-res, 3 --depth-only, 4 ANIMATE_MODELS_DIR, 5 --gate-dump/--gate-only (the station's
+      gate runs in its own process; the gate code itself is untouched - same functions, same arguments,
+      same thresholds).

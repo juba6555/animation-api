@@ -16,6 +16,12 @@
 #                          Why: the image bakes the models into /app/models at build time; the free host
 #                          has an ephemeral disk, so a runtime download would be lost and would race a
 #                          render.
+#  5. --gate-dump / --gate-only   run the station's differential gate in its own process. Why: with the
+#                          gate inline the whole tree peaked at 547 MB at 720x1280; the gate's inputs
+#                          (plate, depth, recorded camera path) are written to a small .npz and the same
+#                          verify_station()/flat_control_corr() run in a separate process, so the peak
+#                          is max(render, gate) instead of their sum. The gate code itself is NOT
+#                          touched: same functions, same arguments, same thresholds.
 # Nothing else is changed: the station's v51 differential gate (--verify, automatic with --dolly) is
 # untouched and still decides whether a plate can carry the move.
 # animate25d.py - version v51 - same version as animate25d_v51.py; md5 of this build in ./VERSION
@@ -818,6 +824,8 @@ def main():
     ap.add_argument('--res', default=None, help='LOCAL PATCH 1: render at WxH instead of 1080x1920 (memory/speed on a small host)')
     ap.add_argument('--out-res', default=None, help='LOCAL PATCH 2: scale the encoded video to WxH in the same ffmpeg pass')
     ap.add_argument('--depth-only', action='store_true', help='LOCAL PATCH 3: compute and cache the depth map, then exit')
+    ap.add_argument('--gate-dump', default=None, help='LOCAL PATCH 5a: write the station gate its inputs here and skip the in-process gate')
+    ap.add_argument('--gate-only', default=None, help='LOCAL PATCH 5b: run the station gate on the inputs in this .npz and print GATEJSON')
     ap.add_argument('--sheet', type=int, default=0, help='also write OUT_sheet.png: N evenly spaced frames side by side')
     ap.add_argument('--tts', default=None, help='speak this text with free Gemini TTS and use it as the narration (no WAV needed)')
     ap.add_argument('--tts-file', default=None, help='same, text read from a UTF-8 file')
@@ -856,6 +864,27 @@ def main():
         W, H = _rw, _rh
     if getattr(A, 'depth_only', False):            # LOCAL PATCH 3: warm the depth cache in its own process
         get_depth(A.img, (H, W)); return
+    if getattr(A, 'gate_only', None):              # LOCAL PATCH 5b: run the station gate on a finished clip, alone
+        _d = np.load(A.gate_only, allow_pickle=False)
+        _st = verify_station(str(_d['out']), str(_d['img']), A.verify_min_corr)
+        if _st is None:
+            print('GATEJSON ' + json.dumps({'ok': False, 'error': 'the gate could not measure this clip'}))
+            sys.exit(2)
+        _zrec = {int(k): (float(v[0]), float(v[1])) for k, v in zip(_d['zrec_keys'], _d['zrec_vals'])}
+        _cf = flat_control_corr(_d['S'], _d['depth_raw'], _zrec,
+                                float(_d['dur']), int(_d['W']), int(_d['H']),
+                                int(_d['sw']), int(_d['sh']), float(_d['zwx']), float(_d['zwy']))
+        _delta = (_st[0] - _cf) if _cf is not None else None
+        _ok = bool(_st[1]) and (_delta is None or _delta >= A.verify_min_delta)
+        print('GATEJSON ' + json.dumps({
+            'ok': _ok,
+            'corr': round(float(_st[0]), 4),
+            'flat_control': None if _cf is None else round(float(_cf), 4),
+            'delta': None if _delta is None else round(float(_delta), 4),
+            'min_corr': A.verify_min_corr,
+            'min_delta': A.verify_min_delta,
+        }))
+        sys.exit(0 if _ok else 1)
     if A.tts or A.tts_file:
         if A.out is None and A.wav: A.out = A.wav; A.wav = None
         if A.out is None: raise SystemExit('give an output mp4 path')
@@ -1370,7 +1399,15 @@ def main():
         if i in stills: cv2.imwrite(f'/tmp/still_{i:04d}.png', fr)
         if i in sheet_idx: sheets.append(fr.copy())
     ff.stdin.close(); ff.wait()
-    if A.dolly or A.verify:                            # v51: the station metric, minus the same plate's flat control
+    if (A.dolly or A.verify) and getattr(A, 'gate_dump', None):
+        # LOCAL PATCH 5a: hand the gate its exact inputs and let it run in its own process. Same function,
+        # same arguments, same thresholds - only the caller moved, so the peak is max(render, gate) not their sum.
+        _zk = np.array(sorted(_zrec.keys()), dtype=np.int64)          # {frame: (z, camx)} -> two arrays
+        _zv = np.array([_zrec[int(k)] for k in _zk], dtype=np.float64)
+        np.savez(A.gate_dump, S=S, depth_raw=depth_raw, zrec_keys=_zk, zrec_vals=_zv,
+                 dur=np.float64(dur), W=np.int64(W), H=np.int64(H), sw=np.int64(sw), sh=np.int64(sh),
+                 zwx=np.float64(zwx), zwy=np.float64(zwy), img=A.img, out=A.out)
+    elif A.dolly or A.verify:                          # v51: the station metric, minus the same plate's flat control
         _st = verify_station(A.out, A.img, A.verify_min_corr)
         if _st is None:
             if A.verify:

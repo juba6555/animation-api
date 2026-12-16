@@ -313,7 +313,9 @@ class Runner:
         generative_note: Optional[Dict[str, Any]] = None
 
         # 1) generative backend (public Space) when the caller wants it and it is enabled
-        strict = params.get("tier") == "generative"
+        # Only an explicit tier=auto may fall back to the deterministic renderer. Anything else that
+        # asked for generative motion gets the truth (queued or failed), never a quieter clip.
+        strict = params.get("tier") != "auto"
         if generative.enabled() and params.get("tier") in (None, "auto", "generative"):
             try:
                 if generative.quota_blocked():
@@ -355,6 +357,9 @@ class Runner:
                     "code": ErrorCode.GPU_QUOTA_EXHAUSTED,
                     "message": "the free ZeroGPU allowance is spent; served the deterministic clip instead. "
                     + str(exc)[:300],
+                    "requested_tier": "auto",
+                    "served_tier": "still2motion",
+                    "how_to_get_generative": "retry after the allowance resets, or send tier=generative to fail loudly instead",
                 }
             except Exception as exc:  # noqa: BLE001 - fall through to the deterministic renderer
                 detail = f"{type(exc).__name__}: {exc}"
@@ -362,8 +367,17 @@ class Runner:
                 last_error = {
                     "code": ErrorCode.GENERATIVE_FAILED,
                     "message": f"generative backend failed: {str(exc)[:300]}",
+                    "requested_tier": "auto",
+                    "served_tier": "still2motion",
+                    "how_to_get_generative": "retry, or send tier=generative to fail loudly instead",
                 }
                 generative_note = last_error
+                if strict:
+                    # the caller asked for generative motion and did not opt into a fallback
+                    self.store.record_gpu_run("failed", detail)
+                    self.store.update(job_id, status="failed", error=last_error)
+                    self._persist(job_id)
+                    return
 
         # 2) deterministic CPU renderer, with one lighter retry
         for index, attempt in enumerate(attempts):
@@ -375,6 +389,22 @@ class Runner:
                 info["degraded"] = index > 0 or generative_note is not None
                 if generative_note is not None:
                     info["generative_fallback"] = generative_note
+                    info["degraded_reason"] = {
+                        "code": generative_note.get("code"),
+                        "message": generative_note.get("message"),
+                        "requested_tier": "auto",
+                        "served_tier": "still2motion",
+                        "how_to_get_generative": generative_note.get("how_to_get_generative"),
+                    }
+                    logger.warning(
+                        "DEGRADED_FALLBACK: served the deterministic tier instead of generated motion",
+                        extra={
+                            "job_id": job_id,
+                            "error_code": "DEGRADED_FALLBACK",
+                            "reason": generative_note.get("code"),
+                            "requested_tier": "auto",
+                        },
+                    )
                 info["elapsed_ms"] = int((time.time() - started) * 1000)
                 info.pop("path", None)
                 self.store.update(job_id, status="succeeded", result=info)

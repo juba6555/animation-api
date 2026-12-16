@@ -4,6 +4,16 @@ _Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET
 
 ## Current status
 
+Degradation is no longer silent, 2026-12-16 (v0.3.7):
+- Default `tier` is `generative` (strict). A caller who wants the deterministic fallback must say
+  `tier: "auto"`, and then the result carries `degraded_reason` with the code, the message, the requested
+  and served tiers, and how to get generative output; the log gets a `DEGRADED_FALLBACK` warning.
+- A failing Space under `generative` fails the job (`GENERATIVE_FAILED`) instead of substituting 2.5D.
+- Evidence behind the change: no durable record of a degraded job exists (persistence began 2026-12-16
+  08:23Z and every job since was an explicit `still2motion` test), so the count of degraded results
+  before that is unrecoverable; on 2026-12-14 the allowance was refused from 07:10 EET, which means every
+  `auto` call that day fell back.
+
 Static download, 2026-12-16 (v0.3.6):
 - `GET /dl/knee-app.apk` serves `app/static/knee-app.apk` (54,373 bytes, sha256 `eda3e887…`) with the
   Android media type and an attachment filename (ASCII + UTF-8 forms). Independent of the API routes.
@@ -80,7 +90,7 @@ Real Space call, 2026-12-16 (v0.2.0):
   `QuotaExhausted` -> backup Space tried once -> `auto` degrades with `GPU_QUOTA_EXHAUSTED`, strict
   `generative` parks the job (`waiting_for: gpu_quota`) and the requeue loop retries it.
 
-**v0.3.6.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.3.7.** Public base URL: https://animation-api-07sq.onrender.com
 
 Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
 - Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest

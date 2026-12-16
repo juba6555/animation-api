@@ -249,8 +249,8 @@ def test_generative_success_path(client, png_b64, monkeypatch, tmp_path):
     assert job["result"]["space"] == "fake/space"
 
 
-def test_generative_failure_falls_back(client, png_b64, monkeypatch):
-    """A failing Space must not fail the request: the deterministic renderer takes over."""
+def test_generative_failure_fails_loudly_by_default(client, png_b64, monkeypatch):
+    """tier=generative means generated motion or a clear failure, never a quieter clip."""
     from app.render import generative
 
     def boom(*args, **kwargs):
@@ -260,8 +260,25 @@ def test_generative_failure_falls_back(client, png_b64, monkeypatch):
     monkeypatch.setattr(generative, "generate", boom)
     resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "generative", **FAST})
     job = wait_for_job(client, resp.json()["job_id"])
+    assert job["status"] == "failed", job
+    assert job["error"]["code"] == "GENERATIVE_FAILED"
+
+
+def test_generative_failure_falls_back_only_when_auto_is_explicit(client, png_b64, monkeypatch):
+    """tier=auto is the explicit opt-in for the fallback, and the result says why it fell back."""
+    from app.render import generative
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("space down")
+
+    monkeypatch.setenv("GENERATIVE_ENABLED", "true")
+    monkeypatch.setattr(generative, "generate", boom)
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "auto", **FAST})
+    job = wait_for_job(client, resp.json()["job_id"])
     assert job["status"] == "succeeded", job
     assert job["result"]["tier"] == "still2motion"
+    assert job["result"]["degraded"] is True
+    assert job["result"]["degraded_reason"]["code"] == "GENERATIVE_FAILED"
 
 
 def test_limits_reports_gpu_runs_not_seconds(client):
@@ -336,11 +353,19 @@ def test_quota_blocked_auto_job_degrades_explicitly(client, png_b64, monkeypatch
     store = main_module.app.state.store
     before = store.count_gpu_runs_since(0)
 
-    resp = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "auto", **FAST})
     job = wait_for_job(client, resp.json()["job_id"])
     assert job["status"] == "succeeded"
-    assert job["result"]["degraded"] is True
-    assert job["result"]["generative_fallback"]["code"] == "GPU_QUOTA_EXHAUSTED"
+    result = job["result"]
+    assert result["degraded"] is True
+    assert result["generative_fallback"]["code"] == "GPU_QUOTA_EXHAUSTED"
+    # a degraded result must say why, not just carry a boolean
+    reason = result["degraded_reason"]
+    assert reason["code"] == "GPU_QUOTA_EXHAUSTED"
+    assert reason["requested_tier"] == "auto"
+    assert reason["served_tier"] == "still2motion"
+    assert reason["message"]
+    assert "generative" in reason["how_to_get_generative"]
     assert store.count_gpu_runs_since(0) == before
 
 
@@ -360,7 +385,7 @@ def test_quota_refusal_spends_no_run(client, png_b64, monkeypatch):
     monkeypatch.setattr(generative, "generate", refuse)
     store = main_module.app.state.store
     before = store.count_gpu_runs_since(0)
-    resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "generative", **FAST})
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, "tier": "auto", **FAST})
     job = wait_for_job(client, resp.json()["job_id"])
     assert job["status"] == "succeeded"
     assert job["result"]["degraded"] is True
@@ -623,3 +648,18 @@ def test_unknown_download_is_a_json_404(client):
     resp = client.get("/dl/nope.apk")
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_default_tier_is_generative_not_silent_fallback(client, png_b64, monkeypatch):
+    """No tier in the request means real generated motion or a clear failure, never a quieter clip."""
+    from app.render import generative
+
+    monkeypatch.setattr(generative, "quota_blocked", lambda: True)
+    monkeypatch.setattr(
+        generative,
+        "quota_status",
+        lambda: {"blocked": True, "blocked_until_unix": int(time.time()) + 600, "declared_exhausted_until_unix": int(time.time()) + 600, "last_message": "daily limit reached"},
+    )
+    resp = client.post("/v1/generate", json={"image_base64": png_b64, **FAST})
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["error"]["code"] == "GPU_QUOTA_EXHAUSTED"

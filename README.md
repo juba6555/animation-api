@@ -122,8 +122,10 @@ fails. `/v1/models` and `/v1/limits` say all of this in machine-readable form.
 
 - Send **exactly one** of `image_url` or `image_base64` (a `data:` URI is accepted). Neither or both
   returns `422 IMAGE_REQUIRED`.
-- `tier`: `auto` (default: try generative, fall back), `generative` (same, but the intent is explicit),
-  `still2motion` (deterministic only, never touches a GPU).
+- `tier`: **`generative` is the default.** It means real generated motion, or a clear failure
+  (`503 GPU_QUOTA_EXHAUSTED`, or a job that parks until the allowance resets) — never a quieter clip.
+  `auto` is an explicit opt-in to the deterministic fallback, and anything it returns is marked
+  `degraded` with a reason. `still2motion` is CPU only and never touches a GPU.
 - `motion`: `push_in`, `pull_out`, `pan_right`, `pan_left`, `handheld` — used only by `still2motion`.
 - `seed` makes the deterministic tier reproducible byte for byte.
 - Send `Idempotency-Key: <your key>` so a retry returns the original job instead of a second render.
@@ -252,9 +254,22 @@ asleep, Space error — the job still succeeds, on the deterministic renderer, a
 }
 ```
 
-`degraded: true` always means "you got the deterministic clip, not the generative one", and
-`generative_fallback.message` carries the upstream reason verbatim. A caller that needs generative
-output must check `result.tier` and treat anything else as a refusal, not as a result.
+`degraded: true` always means "you got the deterministic clip, not the generative one". It can only
+happen when the caller sent `tier: "auto"` — the default `generative` fails or waits instead. A degraded
+result carries `degraded_reason`, which says what happened and what to do about it:
+
+```json
+"degraded_reason": {
+  "code": "GPU_QUOTA_EXHAUSTED",
+  "message": "the free ZeroGPU allowance is spent; served the deterministic clip instead. ...",
+  "requested_tier": "auto",
+  "served_tier": "still2motion",
+  "how_to_get_generative": "retry after the allowance resets, or send tier=generative to fail loudly instead"
+}
+```
+
+Every degraded result also writes a `DEGRADED_FALLBACK` warning to the service log with the job id and
+the reason code, so a fallback is never silent on either side.
 
 ### Latency, measured
 

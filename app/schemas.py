@@ -28,11 +28,11 @@ class GenerateRequest(BaseModel):
     )
     output_height: Optional[int] = Field(default=None, description="Conform height; send both or neither.")
     tier: str = Field(
-        default="auto",
+        default="generative",
         description=(
-            "auto (default: try the generative Space, fall back to the deterministic renderer) | "
-            "generative (strict: if the free GPU allowance is gone the job waits in the queue for it "
-            "instead of returning a deterministic clip) | still2motion (CPU only)"
+            "generative (default, strict: real generated motion, or a clear failure/queue when the free "
+            "GPU allowance is gone) | auto (explicit opt-in to the deterministic fallback, which is "
+            "marked degraded with a reason) | still2motion (CPU only, never generative)"
         ),
     )
 

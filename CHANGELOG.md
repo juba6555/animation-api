@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3.7 — 2026-12-16
+
+- **No more silent quality regression.** `tier` now defaults to `generative`: a request without a tier
+  asks for generated motion and gets it, or gets a clear failure (`503 GPU_QUOTA_EXHAUSTED` up front, or
+  a parked job while the allowance resets). It never quietly returns the 2.5D clip.
+- `tier: "auto"` is now the **explicit** opt-in to the deterministic fallback. When it degrades, the
+  result carries `degraded_reason {code, message, requested_tier, served_tier, how_to_get_generative}`
+  instead of a bare boolean, and the service logs a `DEGRADED_FALLBACK` warning with the job id.
+- A failing Space under `tier=generative` now fails the job with `GENERATIVE_FAILED` instead of
+  substituting a different kind of clip.
+- 58 tests (2 new: the default is strict, and only an explicit `auto` falls back with a reason).
+
 ## v0.3.6 — 2026-12-16
 
 - **Static downloads.** `GET /dl/knee-app.apk` serves the bundled Android app with

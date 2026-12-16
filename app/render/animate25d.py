@@ -1,6 +1,21 @@
-"""Vendored from the Kemet station: animate25d.py v52 (source md5 a1eb95c832823a47e4cdc8f308ef5e94).
-LOCAL PATCHES (search "LOCAL PATCH"): --res WxH (render size), --out-res WxH (scale in the same
-ffmpeg pass), --depth-only (warm the depth cache in its own process). Nothing else is changed.
+"""Vendored from the Kemet station. SOURCE: the file the operator attached on 2026-12-16 21:25 EET,
+saved as /downloads/animate25d-c89fec81.py, md5 a1eb95c832823a47e4cdc8f308ef5e94, 89,991 bytes. Its own
+docstring (line 2) calls itself "v52"; that number is the file's, not ours. When the station sends the
+next file, its md5 is the version, not the docstring.
+
+FOUR local changes, each marked "LOCAL PATCH" where it sits:
+ 1. --res WxH        render size. Why: 1080x1920 peaks at 553 MB for the whole process tree (renderer +
+                     ffmpeg) and the free instance has 512 MB, so the API renders at 720x1280 (367 MB).
+ 2. --out-res WxH    one lanczos scale inside the same ffmpeg pass. Why: scaling afterwards would be a
+                     second decode, a second encode and a second process on a host with neither RAM nor
+                     CPU to spare.
+ 3. --depth-only     compute and cache the depth map, then exit. Why: loading the 99 MB onnx model is
+                     the memory peak (322 MB), so it runs in its own process, never beside the render
+                     buffers.
+ 4. ANIMATE_MODELS_DIR  models directory from the environment (default ./models beside this file).
+                     Why: the image bakes the models into /app/models at build time; the free host has
+                     an ephemeral disk, so a runtime download would be lost and would race a render.
+Nothing else is changed.
 """
 #!/usr/bin/env python3
 """Kemet 2.5D talking-still renderer v52 (light direction measured from the plate) (ep13 candidate: v43 light + dialogue) (numpy + OpenCV + onnxruntime + ffmpeg; all free/local).

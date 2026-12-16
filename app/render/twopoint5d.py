@@ -1,0 +1,176 @@
+"""tier=2.5d: the Kemet 2.5D talking-still renderer (numpy + OpenCV + onnxruntime + ffmpeg).
+
+CPU only: it never asks for a GPU second and never spends the ZeroGPU allowance. It also never
+substitutes a weaker clip: a plate that cannot carry the move is rejected with a clear error.
+
+Memory is the binding limit on this host (512 MB total), so the depth model is warmed in its own
+process first (--depth-only, ~320 MB peak) and the render then runs from the cached depth map
+(~370 MB peak at 720x1280). Both run one at a time, below the web server's priority.
+"""
+import logging
+import os
+import subprocess
+import sys
+import time
+from typing import Any, Dict, Optional, Tuple
+
+logger = logging.getLogger("twopoint5d")
+
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "animate25d.py")
+DEFAULT_MODELS_DIR = os.environ.get("ANIMATE_MODELS_DIR") or "/app/models"
+
+# The plate has to survive a 9:16 frame: the renderer scales the plate to the frame height and
+# crops the width, so a wide plate loses most of its pixels and a small plate has nothing to warp.
+MIN_PLATE_SIDE = 640
+MAX_PLATE_ASPECT = 0.75   # width/height; wider than 3:4 and the frame shows under 75% of the plate
+
+
+class PlateRejected(Exception):
+    """The plate cannot carry a 2.5D move. Callers turn this into a 4xx/failed job, never a clip."""
+
+    def __init__(self, code: str, message: str, details: Optional[Dict[str, Any]] = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.details = details or {}
+
+
+def check_plate(width: int, height: int, out_w: int, out_h: int) -> Dict[str, Any]:
+    """Reject a plate the renderer would have to fake its way through. No silent downgrade."""
+    if not width or not height:
+        raise PlateRejected("PLATE_UNREADABLE", "the plate has no pixel dimensions")
+    aspect = width / float(height)
+    visible = min(1.0, (out_w / float(out_h)) / aspect) if aspect > 0 else 0.0
+    details = {
+        "plate_width": width,
+        "plate_height": height,
+        "plate_aspect": round(aspect, 4),
+        "frame_aspect": round(out_w / float(out_h), 4),
+        "visible_width_fraction": round(visible, 3),
+    }
+    if min(width, height) < MIN_PLATE_SIDE:
+        raise PlateRejected(
+            "PLATE_TOO_SMALL",
+            f"the plate is {width}x{height}; 2.5d needs at least {MIN_PLATE_SIDE}px on the short side "
+            "(it warps the plate, so a small plate shows its pixels)",
+            details,
+        )
+    if aspect > MAX_PLATE_ASPECT:
+        raise PlateRejected(
+            "PLATE_WRONG_ASPECT",
+            f"the plate is {width}x{height} ({aspect:.2f}:1); a {out_w}x{out_h} frame would show only "
+            f"{visible * 100:.0f}% of its width. Send a portrait plate (9:16, or 3:4 at most)",
+            details,
+        )
+    return {"visible_width_fraction": round(visible, 3), "plate_aspect": round(aspect, 4)}
+
+
+def _run(cmd: list, timeout_s: float, stage: str) -> float:
+    started = time.time()
+    env = os.environ.copy()
+    env["ANIMATE_MODELS_DIR"] = env.get("ANIMATE_MODELS_DIR") or DEFAULT_MODELS_DIR
+    # ultrafast keeps libx264's buffers small: measured 486 MB -> 367 MB peak on the whole render
+    env.setdefault("X264_PRESET", "ultrafast")
+    env.setdefault("OMP_NUM_THREADS", "1")
+    try:
+        proc = subprocess.run(
+            cmd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=max(30.0, timeout_s),
+            preexec_fn=lambda: os.nice(10),
+        )
+    except subprocess.TimeoutExpired:
+        raise TimeoutError(f"{stage} exceeded {int(timeout_s)}s")
+    if proc.returncode != 0:
+        tail = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-6:]
+        raise RuntimeError(f"{stage} failed (exit {proc.returncode}): " + " | ".join(tail)[:500])
+    return round(time.time() - started, 1)
+
+
+def silence_wav(path: str, duration_s: float) -> str:
+    """The renderer always takes a wav; a still with no narration gets a silent one."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+         "-t", f"{duration_s:.3f}", path],
+        check=True,
+    )
+    return path
+
+
+def convert_audio(src: str, path: str, duration_s: float) -> str:
+    """Any audio the caller sent -> 48k mono wav of the shot length."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-ar", "48000", "-ac", "1",
+         "-t", f"{duration_s:.3f}", path],
+        check=True,
+    )
+    return path
+
+
+def render(
+    plate_path: str,
+    wav_path: str,
+    out_path: str,
+    *,
+    duration_s: float,
+    dolly: float = 0.08,
+    steady: bool = False,
+    clean: bool = False,
+    seed: Optional[int] = None,
+    render_w: int = 720,
+    render_h: int = 1280,
+    out_w: int = 1080,
+    out_h: int = 1920,
+    timeout_s: float = 900.0,
+) -> Dict[str, Any]:
+    """Render one 2.5D clip. Raises PlateRejected / TimeoutError / RuntimeError; never returns a short clip."""
+    if not os.path.exists(SCRIPT):
+        raise RuntimeError("the 2.5D renderer is not bundled in this build")
+    if not os.path.exists(os.path.join(DEFAULT_MODELS_DIR, "depth_small.onnx")):
+        raise RuntimeError(
+            "the depth model is not in the image (ANIMATE_MODELS_DIR=%s)" % DEFAULT_MODELS_DIR
+        )
+    budget = float(timeout_s)
+    # 1) depth map in its own process: the 100 MB model load is the memory peak, and it must not
+    #    share a process with the render buffers
+    used = _run(
+        [sys.executable, SCRIPT, plate_path, "--depth-only", "--res", f"{render_w}x{render_h}"],
+        min(300.0, budget),
+        "depth",
+    )
+    budget -= used
+    if budget <= 30:
+        raise TimeoutError("depth pass left no time for the render")
+    # 2) the render itself, scaled to the delivery size in the same ffmpeg pass (one encode)
+    cmd = [
+        sys.executable, SCRIPT, plate_path, wav_path, out_path,
+        "--dur", f"{duration_s:.3f}",
+        "--dolly", f"{dolly:.3f}",
+        "--res", f"{render_w}x{render_h}",
+        "--out-res", f"{out_w}x{out_h}",
+    ]
+    if steady:
+        cmd.append("--steady")
+    if clean:
+        cmd.append("--clean")
+    if seed is not None:
+        cmd += ["--seed", str(int(seed))]
+    render_s = _run(cmd, budget, "render")
+    if not os.path.exists(out_path) or os.path.getsize(out_path) < 10_000:
+        raise RuntimeError("the renderer finished without a usable file")
+    return {
+        "engine": "2.5d",
+        "render_res": f"{render_w}x{render_h}",
+        "output_res": f"{out_w}x{out_h}",
+        "upscaled": (render_w, render_h) != (out_w, out_h),
+        "dolly": round(dolly, 3),
+        "steady": bool(steady),
+        "clean": bool(clean),
+        "seed": seed,
+        "depth_pass_s": used,
+        "render_s": render_s,
+        "degraded": False,
+        "gpu_seconds_used": 0,
+    }

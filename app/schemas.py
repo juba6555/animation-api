@@ -32,7 +32,22 @@ class GenerateRequest(BaseModel):
         description=(
             "generative (default, strict: real generated motion, or a clear failure/queue when the free "
             "GPU allowance is gone) | auto (explicit opt-in to the deterministic fallback, which is "
-            "marked degraded with a reason) | still2motion (CPU only, never generative)"
+            "marked degraded with a reason) | still2motion (CPU only, never generative) | "
+            "2.5d (CPU depth-parallax talking still, no GPU quota; takes audio_base64 and dolly, and "
+            "rejects a plate it cannot carry instead of returning a weaker clip)"
+        ),
+    )
+    dolly: Optional[float] = Field(
+        default=None,
+        description="tier=2.5d: strength of the forward push, 0.02-0.10 (default 0.08; past 0.10 silhouettes bend).",
+    )
+    steady: Optional[bool] = Field(default=None, description="tier=2.5d: hold the camera still between moves.")
+    clean: Optional[bool] = Field(default=None, description="tier=2.5d: no haze, no glow (product shots).")
+    audio_base64: Optional[str] = Field(
+        default=None,
+        description=(
+            "tier=2.5d: the narration the mouth follows (wav/mp3/m4a, base64 or data URI). Omit for a "
+            "silent clip. The clip is cut to duration_s."
         ),
     )
 

@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 from . import frames, persist, scene
 from .config import Settings
 from .errors import ErrorCode
-from .render import generative, still2motion
+from .render import generative, still2motion, twopoint5d
 from .render.probe import probe_video
 from .store import JobStore
 from .validate import store_upload
@@ -227,6 +227,78 @@ class Runner:
         self.store.update(job_id, status="succeeded", result=info)
         self._persist(job_id)
 
+    def _execute_twopoint5d(self, job_id: str, job: Dict[str, Any]) -> None:
+        """tier=2.5d: CPU depth-parallax, no GPU second, and never a weaker clip in place of the one asked for."""
+        data_dir = self.settings.data_dir
+        params = job["params"]
+        upload = os.path.join(data_dir, "uploads", f"{job_id}.img")
+        audio_src = os.path.join(data_dir, "uploads", f"{job_id}.audio")
+        out_path = os.path.join(data_dir, "videos", f"{job_id}.mp4")
+        started = time.time()
+        if not os.path.exists(upload):
+            self.store.update(job_id, status="failed", error={"code": ErrorCode.INTERNAL, "message": "uploaded plate missing"})
+            return
+        duration = float(params.get("duration_s") or 4.0)
+        wav = os.path.join(data_dir, "uploads", f"{job_id}.wav")
+        has_audio = bool(params.get("has_audio")) and os.path.exists(audio_src)
+        try:
+            if has_audio:
+                twopoint5d.convert_audio(audio_src, wav, duration)
+            else:
+                twopoint5d.silence_wav(wav, duration)
+            info = twopoint5d.render(
+                upload,
+                wav,
+                out_path,
+                duration_s=duration,
+                dolly=float(params.get("dolly") or 0.08),
+                steady=bool(params.get("steady")),
+                clean=bool(params.get("clean")),
+                seed=params.get("seed"),
+                render_w=self.settings.two_point5d_render_w,
+                render_h=self.settings.two_point5d_render_h,
+                out_w=int(params.get("output_width") or self.settings.two_point5d_out_w),
+                out_h=int(params.get("output_height") or self.settings.two_point5d_out_h),
+                timeout_s=float(self.settings.two_point5d_timeout_s),
+            )
+        except twopoint5d.PlateRejected as exc:
+            logger.warning(
+                "2.5D plate rejected", extra={"job_id": job_id, "error_code": exc.code}
+            )
+            self.store.update(
+                job_id,
+                status="failed",
+                error={"code": exc.code, "message": exc.message, "details": exc.details, "degraded": False},
+            )
+            self._persist(job_id)
+            return
+        except TimeoutError as exc:
+            self.store.update(
+                job_id,
+                status="failed",
+                error={"code": ErrorCode.TIMEOUT, "message": str(exc), "degraded": False},
+            )
+            self._persist(job_id)
+            return
+        except Exception as exc:  # noqa: BLE001 - a 2.5d failure is reported, never replaced
+            logger.exception("2.5D render failed", extra={"job_id": job_id, "error_code": "RENDER_FAILED"})
+            self.store.update(
+                job_id,
+                status="failed",
+                error={"code": ErrorCode.RENDER_FAILED, "message": f"{type(exc).__name__}: {str(exc)[:400]}", "degraded": False},
+            )
+            self._persist(job_id)
+            return
+        probed = probe_video(out_path)
+        info.update(probed)
+        info.pop("path", None)
+        info["tier"] = "2.5d"
+        info["has_audio"] = has_audio
+        info["duration_s"] = duration
+        info["elapsed_ms"] = int((time.time() - started) * 1000)
+        self.store.update(job_id, status="succeeded", result=info)
+        self._persist(job_id)
+
     def _persist(self, job_id: str) -> None:
         """Write the finished job (and its clip) to durable storage, off the worker thread."""
         def run() -> None:
@@ -269,6 +341,9 @@ class Runner:
         params = job["params"]
         if params.get("kind") == "scene":
             self._execute_scene(job_id, job)
+            return
+        if str(params.get("tier") or "").lower() == "2.5d":
+            self._execute_twopoint5d(job_id, job)
             return
         upload = os.path.join(self.settings.data_dir, "uploads", f"{job_id}.img")
         out_path = os.path.join(self.settings.data_dir, "videos", f"{job_id}.mp4")

@@ -6,3 +6,5 @@ pillow==12.3.0
 numpy==2.2.6
 python-multipart==0.0.32
 gradio_client==2.7.2
+opencv-python-headless==5.1.0.95
+onnxruntime==1.23.2

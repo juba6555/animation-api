@@ -26,7 +26,7 @@ def _float(name: str, default: float) -> float:
 
 @dataclass(frozen=True)
 class Settings:
-    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.3.7"))
+    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.4.0"))
     data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "/data"))
 
     # generation limits
@@ -81,6 +81,16 @@ class Settings:
     # 0.1 vCPU cannot render several shots in one job without starving the API, so the free host
     # caps a scene at one shot. Raise this only on a host that can carry it.
     max_shots_per_scene: int = field(default_factory=lambda: _int("MAX_SHOTS_PER_SCENE", 1))
+    # tier 2.5d: the Kemet 2.5D talking-still renderer. CPU only, no GPU quota. The tier stays OFF
+    # until the station ships its v50 plate-acceptance metric: the code path is built and tested, but
+    # the gate that decides "this plate can carry a 2.5D move" is the station's to define, not ours.
+    enable_2p5d: bool = field(default_factory=lambda: _bool("ENABLE_2P5D", False))
+    two_point5d_render_w: int = field(default_factory=lambda: _int("TWO_POINT5D_RENDER_W", 720))
+    two_point5d_render_h: int = field(default_factory=lambda: _int("TWO_POINT5D_RENDER_H", 1280))
+    two_point5d_out_w: int = field(default_factory=lambda: _int("TWO_POINT5D_OUT_W", 1080))
+    two_point5d_out_h: int = field(default_factory=lambda: _int("TWO_POINT5D_OUT_H", 1920))
+    two_point5d_timeout_s: int = field(default_factory=lambda: _int("TWO_POINT5D_TIMEOUT_S", 900))
+    two_point5d_max_dolly: float = field(default_factory=lambda: _float("TWO_POINT5D_MAX_DOLLY", 0.10))
     # Operator-declared quota state. HF has no API for the ZeroGPU remainder, so the operator records
     # what the account page says; the API refuses generative work up front instead of discovering the
     # refusal at the Space. Clear both when the allowance resets.

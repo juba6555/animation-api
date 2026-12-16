@@ -1,8 +1,16 @@
 # STATE
 
-_Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET maintenance)._
+_Last updated: 2026-12-16 19:45 UTC by the 2.5d task agent._
 
 ## Current status
+
+tier 2.5d is built and paused, 2026-12-16 (v0.4.0):
+- The tier runs end to end (route, validation, silent or narrated wav, renderer, probe) and is switched
+  OFF with `ENABLE_2P5D` until the station ships v50. While off it answers `503 TIER_PAUSED` and names
+  the reason; it does not pretend to judge a plate with the old metric.
+- Measured memory (512 MB host): the render tree peaks at 553 MB at 1080x1920, 367 MB at 720x1280 with
+  `X264_PRESET=ultrafast`. Default is 720x1280 -> 1080x1920 in one encode. The depth pass runs in its
+  own process (322 MB) so the 99 MB model load never overlaps the render buffers.
 
 Degradation is no longer silent, 2026-12-16 (v0.3.7):
 - Default `tier` is `generative` (strict). A caller who wants the deterministic fallback must say

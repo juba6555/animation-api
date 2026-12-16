@@ -49,6 +49,14 @@ DESCRIPTION = (
 )
 
 
+def _store_narration(data_dir: str, job_id: str, data: bytes) -> str:
+    """The narration a 2.5d clip follows; kept beside the plate, never in the job record."""
+    path = os.path.join(data_dir, "uploads", f"{job_id}.audio")
+    with open(path, "wb") as fh:
+        fh.write(data)
+    return path
+
+
 def _data_dir() -> str:
     path = settings.data_dir
     try:
@@ -481,11 +489,16 @@ async def generate(body: GenerateRequest, request: Request):
             details={"quota": quota_snapshot, "use_instead": "tier=auto (deterministic clip) or retry after the reset"},
             retry_after=max(60, int(quota_snapshot["exhausted_until_unix"] - time.time())),
         )
+    tier = str(body.tier or "generative").lower()   # the strict tier check runs again below, before the job
     params, image = await asyncio.to_thread(normalize_request, body_dict, settings)
-    params["output_width"] = body.output_width
-    params["output_height"] = body.output_height
-    job = state.store.create("still2motion", params, request.state.request_id, idem)
+    if tier != "2.5d":
+        params["output_width"] = body.output_width
+        params["output_height"] = body.output_height
+    audio = params.pop("_audio_bytes", None)
+    job = state.store.create("2.5d" if tier == "2.5d" else "still2motion", params, request.state.request_id, idem)
     await asyncio.to_thread(store_upload, state.data_dir, job["id"], image)
+    if audio:
+        await asyncio.to_thread(_store_narration, state.data_dir, job["id"], audio)
     await state.runner.submit(job["id"])
 
     base = _base_url(request)
@@ -619,6 +632,32 @@ async def models():
                 "limits": {"max_side": 640, "fps_max": 18},
             },
             {
+                "id": "2.5d",
+                "kind": "depth-parallax-talking-still",
+                "available": bool(settings.enable_2p5d),
+                "notes": (
+                    "The Kemet 2.5D renderer: one plate, a depth map, a forward push and a mouth that follows "
+                    "narration. CPU only and it never touches the GPU allowance. It never degrades: a plate it "
+                    "cannot carry is rejected, not turned into a weaker clip. PAUSED until the station ships its "
+                    "v50 plate-acceptance metric, so the tier is off and says so."
+                ),
+                "limits": {
+                    "duration_s": [settings.min_duration_s, settings.max_duration_s],
+                    "fps": [30, 30],
+                    "render_res": f"{settings.two_point5d_render_w}x{settings.two_point5d_render_h}",
+                    "delivery_res_default": f"{settings.two_point5d_out_w}x{settings.two_point5d_out_h}",
+                    "dolly": [0.02, settings.two_point5d_max_dolly],
+                    "plate_min_side": 640,
+                    "plate_max_aspect": 0.75,
+                    "known_failures": [
+                        "a close-up that fills the frame has almost no depth to move through (flat zoom)",
+                        "night plates: the depth model reads them weakly",
+                        "water: the largest source of tearing in the station's own tests",
+                        "forward push only: no rotation and no lateral move",
+                    ],
+                },
+            },
+            {
                 "id": "generative_space",
                 "kind": "generative-image-to-video",
                 "available": bool(settings.generative_enabled) and not generative.quota_blocked(),
@@ -661,6 +700,26 @@ async def limits(request: Request):
             "resolution": {"min_side": settings.min_side, "max_width": settings.max_width, "max_height": settings.max_height},
             "image_max_bytes": settings.max_image_bytes,
             "typical_render_s": "2-15 for 5s at 720x1280",
+        },
+        "tier_2p5d": {
+            "name": "2.5d",
+            "available": bool(settings.enable_2p5d),
+            "status": "enabled" if settings.enable_2p5d else "paused until the station's v50 plate metric",
+            "quota": "none (CPU, no GPU seconds)",
+            "fps": 30,
+            "render_res": f"{settings.two_point5d_render_w}x{settings.two_point5d_render_h}",
+            "delivery_res_default": f"{settings.two_point5d_out_w}x{settings.two_point5d_out_h}",
+            "dolly": [0.02, settings.two_point5d_max_dolly],
+            "plate": {"min_side": 640, "max_aspect": 0.75},
+            "typical_render_s": "12-20 per 4s clip on 1 core at 720x1280; the free host is slower",
+            "memory_measured_mb": {
+                "1080x1920_render": 553,
+                "810x1440_render": 553,
+                "720x1280_render": 367,
+                "540x960_render": 386,
+                "depth_pass": 322,
+                "note": "whole process tree (renderer + ffmpeg) on a 512 MB instance: only the smaller sizes fit",
+            },
         },
         "tier_generative": {
             "name": "generative_space",
@@ -718,8 +777,13 @@ async def shots(body: ShotsRequest, request: Request):
         )
 
     tier = str(body.tier or "generative").lower()
-    if tier not in ("auto", "still2motion", "generative"):
-        raise APIError(ErrorCode.INVALID_INPUT, "tier must be auto, generative or still2motion", status=422, details={"field": "tier"})
+    if tier not in ("auto", "still2motion", "generative", "2.5d"):
+        raise APIError(
+            ErrorCode.INVALID_INPUT,
+            "tier must be auto, generative, still2motion or 2.5d",
+            status=422,
+            details={"field": "tier"},
+        )
 
     shot_defs = [s.model_dump() for s in body.shots]
     if not shot_defs and body.prompts:

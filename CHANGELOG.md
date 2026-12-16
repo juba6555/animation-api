@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.4.0 — 2026-12-16 (tier 2.5d: built, tested, switched OFF until the station's v50 metric)
+
+- **`tier: "2.5d"` exists end to end**: `POST /v1/generate` accepts it, a worker runs the Kemet 2.5D
+  renderer (`app/render/animate25d.py`, vendored v52 + three local patches: `--res`, `--out-res`,
+  `--depth-only`), and the result is a real 1080x1920 30fps h264+aac clip. Measured locally: 202 ->
+  `succeeded` in 15s, 3.0s clip, 10.5 MB, `degraded: false`, `gpu_seconds_used: 0`.
+- **It never degrades.** A plate it cannot carry is rejected: `422 PLATE_WRONG_ASPECT` (a 1920x1080
+  plate would show 32% of its width), `422 PLATE_TOO_SMALL` (under 640px on the short side),
+  `422 INVALID_INPUT` for `dolly` above the measured 0.10 limit. There is no fallback path at all.
+- **The tier is paused** (`ENABLE_2P5D`, default off) and says so: `503 TIER_PAUSED` with the reason
+  (the station is replacing the two conflicting close-up scales with one agreed definition in v50).
+  The pause is a flag, not a code path: when v50 lands it is wiring, not building.
+- Narration: `audio_base64` (wav/mp3/m4a) drives the mouth; omitted, the clip is silent.
+- Memory measured on the free host's 512 MB: whole process tree (renderer + ffmpeg) 553 MB at
+  1080x1920, 553 at 810x1440, 367 at 720x1280 with `X264_PRESET=ultrafast`, 386 at 540x960; the depth
+  model runs in its own process (322 MB peak) so the model load never shares a process with the render
+  buffers. Default render size is 720x1280 scaled to 1080x1920 in the same encode.
+- The depth model (99 MB) and the face detector are baked into the image at build time; no runtime
+  download, no ephemeral-disk race.
+- 66 tests (8 new for the plate gate, the parameter contract and the pause switch).
+
 ## v0.3.7 — 2026-12-16
 
 - **No more silent quality regression.** `tier` now defaults to `generative`: a request without a tier

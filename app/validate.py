@@ -1,6 +1,7 @@
 """Request normalisation, image intake and SSRF guards."""
 import base64
 import binascii
+import io
 import ipaddress
 import os
 import socket
@@ -12,6 +13,7 @@ import httpx
 
 from .config import Settings
 from .errors import APIError, ErrorCode
+from .render import twopoint5d
 from .render.still2motion import MOTIONS
 
 MAX_REDIRECTS = 3
@@ -138,8 +140,63 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
             raise _fail(ErrorCode.INVALID_INPUT, f"prompt longer than {settings.max_prompt_chars} characters", "prompt")
 
     tier = str(body.get("tier", "auto")).lower()
-    if tier not in ("auto", "still2motion", "generative", "gpu"):
-        raise _fail(ErrorCode.INVALID_INPUT, "tier must be auto, generative, still2motion or gpu", "tier")
+    if tier not in ("auto", "still2motion", "generative", "gpu", "2.5d"):
+        raise _fail(ErrorCode.INVALID_INPUT, "tier must be auto, generative, still2motion, 2.5d or gpu", "tier")
+    dolly = steady = clean = audio_bytes = None
+    out_w = out_h = None
+    if tier == "2.5d":
+        if not settings.enable_2p5d:
+            raise APIError(
+                ErrorCode.TIER_PAUSED,
+                "the 2.5d tier is paused: the plate-acceptance metric is being replaced by the station's v50 "
+                "definition, so no plate is judged by the old one.",
+                status=503,
+                details={
+                    "why": "two conflicting close-up scales (0.716 vs 0.181) both gated acceptance; the "
+                    "station is shipping one agreed definition (v50)",
+                    "use_instead": "tier=still2motion (CPU, no quota) until the tier is switched on",
+                },
+            )
+        # the request model always carries its defaults, so "explicitly set" means "differs from the default"
+        for knob, default in (("fps", 24), ("width", 720), ("height", 1280), ("motion", "push_in")):
+            if body.get(knob) is not None and str(body.get(knob)).lower() != str(default):
+                raise _fail(
+                    ErrorCode.INVALID_INPUT,
+                    f"{knob} is a still2motion knob and is not used by tier=2.5d, which renders 30 fps and "
+                    "takes its delivery size from output_width/output_height",
+                    knob,
+                )
+        raw_dolly = body.get("dolly")
+        dolly = 0.08 if raw_dolly in (None, "") else float(raw_dolly)
+        if not (0.0 < dolly <= settings.two_point5d_max_dolly):
+            raise _fail(
+                ErrorCode.INVALID_INPUT,
+                f"dolly must be greater than 0 and at most {settings.two_point5d_max_dolly} "
+                "(past that the depth warp bends silhouettes)",
+                "dolly",
+                max=settings.two_point5d_max_dolly,
+            )
+        steady = bool(body.get("steady"))
+        clean = bool(body.get("clean"))
+        out_w = int(body.get("output_width") or settings.two_point5d_out_w)
+        out_h = int(body.get("output_height") or settings.two_point5d_out_h)
+        for name, value in (("output_width", out_w), ("output_height", out_h)):
+            if value % 2 or not (128 <= value <= 2160):
+                raise _fail(ErrorCode.INVALID_INPUT, f"{name} must be even and between 128 and 2160", name)
+        if body.get("audio_base64"):
+            raw = str(body["audio_base64"])
+            if raw.startswith("data:"):
+                raw = raw.split(",", 1)[-1]
+            try:
+                audio_bytes = base64.b64decode(raw, validate=False)
+            except (binascii.Error, ValueError):
+                raise _fail(ErrorCode.INVALID_INPUT, "audio_base64 is not valid base64", "audio_base64")
+            if len(audio_bytes) > settings.max_image_bytes:
+                raise _fail(
+                    ErrorCode.IMAGE_TOO_LARGE,
+                    f"audio is larger than {settings.max_image_bytes} bytes",
+                    "audio_base64",
+                )
     if tier == "gpu":
         raise APIError(
             ErrorCode.GPU_TIER_DISABLED,
@@ -165,6 +222,19 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
     else:
         image = fetch_image_bytes(image_url, settings) if image_url else decode_base64_image(image_b64, settings)
 
+    if tier == "2.5d":
+        try:
+            from PIL import Image  # noqa: PLC0415 - only the 2.5d gate needs the pixels' size
+
+            with Image.open(io.BytesIO(image)) as probe:
+                plate_w, plate_h = probe.size
+        except Exception:  # noqa: BLE001 - an unreadable plate is a 4xx, never a render
+            raise _fail(ErrorCode.PLATE_UNREADABLE, "the plate could not be read as an image", "image_base64")
+        try:
+            twopoint5d.check_plate(plate_w, plate_h, out_w, out_h)
+        except twopoint5d.PlateRejected as exc:
+            raise APIError(exc.code, exc.message, status=422, details=dict(exc.details, field="image_base64"))
+
     params = {
         "duration_s": duration,
         "fps": fps,
@@ -177,6 +247,20 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
         "source": "frame" if from_job else ("url" if image_url else "base64"),
         "source_ref": (str(body.get("source_ref") or "") or (image_url or ""))[:300],
     }
+    if tier == "2.5d":
+        params.update(
+            {
+                "dolly": dolly,
+                "steady": steady,
+                "clean": clean,
+                "output_width": out_w,
+                "output_height": out_h,
+                "fps": 30,
+                "has_audio": bool(audio_bytes),
+            }
+        )
+        if audio_bytes:
+            params["_audio_bytes"] = audio_bytes
     return params, image
 
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.2 — 2026-12-16
+
+- **A scene conforms once, not per shot.** Child shots inherited `output_width`/`output_height`, so every
+  shot was upscaled to 1080x1920 and then the stitched scene was upscaled again — two resamples and a
+  soft final image. Shots now keep the renderer's own size and only the finished scene is conformed.
+- Every shot after the first records `params.source: "frame"` and `source_ref: "<previous shot>@last"`,
+  so a scene's chain is traceable shot by shot.
+- 51 tests (1 new: shots keep their size, only the scene is conformed, and shot N starts on shot N-1).
+
 ## v0.3.1 — 2026-12-16
 
 - **Delivery size for scenes.** `/v1/shots` conforms the finished scene to **1080x1920** by default

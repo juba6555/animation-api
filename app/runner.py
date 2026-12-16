@@ -133,11 +133,21 @@ class Runner:
                     if os.path.exists(path):
                         child = candidate
             if child is None:
-                child_params = {k: v for k, v in params.items() if k not in ("shots", "shot_jobs", "kind")}
+                # The delivery size belongs to the scene, not to a shot: conforming each shot and then
+                # conforming the stitched scene would upscale twice.
+                child_params = {
+                    k: v
+                    for k, v in params.items()
+                    if k not in ("shots", "shot_jobs", "kind", "output_width", "output_height")
+                }
                 child_params.update({k: v for k, v in (shot or {}).items() if v is not None})
                 child_params["kind"] = "shot"
                 child_params["scene_job"] = job_id
                 child_params["shot_index"] = index
+                if index > 0:
+                    # every shot after the first starts on the previous shot's last frame
+                    child_params["source"] = "frame"
+                    child_params["source_ref"] = f"{done_ids[index - 1]}@last"
                 child = self.store.create("still2motion", child_params, job["request_id"])
                 store_upload(data_dir, child["id"], image_bytes)
                 self._execute(child["id"])

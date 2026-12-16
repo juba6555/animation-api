@@ -534,3 +534,31 @@ def test_scene_progress_is_visible(client, png_b64):
     final = client.get(f"/v1/jobs/{job_id}").json()
     assert final["status"] == "succeeded"
     assert final["result"]["conformed"] is None  # output 0 = keep the source size
+
+
+def test_scene_conforms_once_not_per_shot(client, png_b64):
+    """Shots keep their own size; only the finished scene is conformed (no double upscale)."""
+    resp = client.post(
+        "/v1/shots",
+        json={
+            "image_base64": png_b64,
+            "shots": [{"prompt": "a", "duration_s": 1}, {"prompt": "b", "duration_s": 1}],
+            "duration_s": 2,
+            "tier": "still2motion",
+            "width": 240,
+            "height": 416,
+            "fps": 12,
+        },
+    )
+    assert resp.status_code == 202, resp.text
+    job = wait_for_job(client, resp.json()["job_id"], timeout=180)
+    assert job["status"] == "succeeded", job
+    assert job["result"]["conformed"]["width"] == 1080
+    shot_ids = [s["job_id"] for s in job["result"]["shots"]]
+    for index, shot_id in enumerate(shot_ids):
+        shot = client.get(f"/v1/jobs/{shot_id}").json()
+        # the shot itself was never conformed: it keeps the requested frame size
+        assert shot["result"]["width"] == 240 and shot["result"]["height"] == 416
+        assert "conformed" not in shot["result"]
+        if index > 0:
+            assert shot["params"]["source"] == "frame", "shot N must start on shot N-1's last frame"

@@ -4,6 +4,13 @@ _Last updated: 2026-12-15 09:20 UTC by the maintenance agent (session: 11:00 EET
 
 ## Current status
 
+Durability, 2026-12-16 (v0.2.2):
+- A finished job is committed to the private Hub dataset `Juba6555/animation-api-jobs` (record JSON +
+  mp4). `GET /v1/jobs/{id}`, `/video` and `/frame` fall back to it after a restart, so a job no longer
+  disappears when the free instance reboots.
+- The Hub's old upload endpoint is retired; writes use `POST /api/datasets/{repo}/commit/main` with
+  base64 files (verified against the live Hub).
+
 Shot chaining, 2026-12-16 (v0.2.1):
 - `POST /v1/jobs/{id}/frame` -> base64 PNG of any frame (default: the last one), pulled by ffmpeg on
   our CPU (`engine: "local"`), so a hand-off costs no GPU. `engine: "space"` uses `/extract_frame`.
@@ -23,7 +30,7 @@ Real Space call, 2026-12-16 (v0.2.0):
   `QuotaExhausted` -> backup Space tried once -> `auto` degrades with `GPU_QUOTA_EXHAUSTED`, strict
   `generative` parks the job (`waiting_for: gpu_quota`) and the requeue loop retries it.
 
-**v0.2.1.** Public base URL: https://animation-api-07sq.onrender.com
+**v0.2.2.** Public base URL: https://animation-api-07sq.onrender.com
 
 Maintenance session 2026-12-15 11:00 EET (09:00 UTC), no generative call made:
 - Checks: pytest 38 passed, `check_secrets.py` clean, `/health` 200 `0.1.2`, `/ready` 200 (selftest

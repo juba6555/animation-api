@@ -2,9 +2,11 @@
 import asyncio
 import logging
 import os
+import threading
 import time
 from typing import Any, Dict, Optional
 
+from . import persist
 from .config import Settings
 from .errors import ErrorCode
 from .render import generative, still2motion
@@ -74,6 +76,20 @@ class Runner:
                 )
             finally:
                 self._queue.task_done()
+
+    def _persist(self, job_id: str) -> None:
+        """Write the finished job (and its clip) to durable storage, off the worker thread."""
+        def run() -> None:
+            try:
+                job = self.store.get(job_id)
+                if not job:
+                    return
+                path = os.path.join(self.settings.data_dir, "videos", f"{job_id}.mp4")
+                persist.save_job(job, path if os.path.exists(path) else None)
+            except Exception:  # noqa: BLE001 - durability must never break a render
+                logger.warning("persist failed", extra={"job_id": job_id, "error_code": "PERSIST_FAILED"})
+
+        threading.Thread(target=run, name=f"persist-{job_id}", daemon=True).start()
 
     def _can_wait(self, job: Dict[str, Any]) -> bool:
         """A strict generative job waits for the quota, but not forever."""
@@ -162,6 +178,7 @@ class Runner:
                 info.pop("path", None)
                 self.store.record_gpu_run("succeeded", str(info.get("space") or ""))
                 self.store.update(job_id, status="succeeded", result=info)
+                self._persist(job_id)
                 return
             except generative.QuotaExhausted as exc:
                 detail = f"QuotaExhausted: {exc}"
@@ -199,6 +216,7 @@ class Runner:
                 info["elapsed_ms"] = int((time.time() - started) * 1000)
                 info.pop("path", None)
                 self.store.update(job_id, status="succeeded", result=info)
+                self._persist(job_id)
                 return
             except TimeoutError:
                 last_error = {
@@ -215,3 +233,4 @@ class Runner:
                 continue
 
         self.store.update(job_id, status="failed", error=last_error)
+        self._persist(job_id)

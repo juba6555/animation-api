@@ -41,5 +41,7 @@ variable, save (Render redeploys), then revoke the old token.
 
 `GENERATIVE_ENABLED` (default `true`), `GENERATIVE_SPACES` (comma-separated Space list, first is
 primary), and `GENERATIVE_TIMEOUT_S` (default 300) control the generative tier.
+`PERSIST_REPO` (default `Juba6555/animation-api-jobs`) is the private dataset where finished jobs are
+kept so they survive a restart; `PERSIST_ENABLED=false` turns it off.
 `scripts/smoke_test.py <base-url>` is deterministic (`tier=still2motion`) so a routine probe never spends
 one of the account's ~4-5 daily generative runs; add `--generative` only when you mean to test the GPU path.

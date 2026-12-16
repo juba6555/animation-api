@@ -19,7 +19,7 @@ from .config import settings
 from .errors import APIError, ErrorCode
 from .logging_setup import configure_logging
 from .ratelimit import TokenBucketLimiter
-from . import frames
+from . import frames, persist
 from .render import generative, still2motion
 from .render.probe import ffmpeg_bin, ffprobe_bin
 from .runner import Runner
@@ -268,9 +268,27 @@ def _job_video_path(state: Any, job_id: str) -> str:
     return os.path.join(state.data_dir, "videos", f"{job_id}.mp4")
 
 
+def _load_job(state: Any, job_id: str) -> Optional[Dict[str, Any]]:
+    """Local store first, then the durable copy on the Hub (a restart wipes the local disk)."""
+    job = state.store.get(job_id)
+    if job:
+        return job
+    record = persist.load_job(job_id)
+    if record:
+        record.setdefault("created_ts", 0)
+    return record
+
+
+def _ensure_video(state: Any, job_id: str, path: str) -> bool:
+    """The clip is on local disk, or it comes back from the durable copy."""
+    if os.path.exists(path):
+        return True
+    return persist.fetch_video(job_id, path)
+
+
 def _frame_from_job(state: Any, job_id: str, timestamp_s: Optional[float]) -> bytes:
     """Read a frame out of a finished job's clip, for chaining. CPU only, no GPU, no quota."""
-    job = state.store.get(job_id)
+    job = _load_job(state, job_id)
     if not job:
         raise APIError(ErrorCode.JOB_NOT_FOUND, f"no job {job_id} to take a frame from", status=404)
     if job["status"] != "succeeded":
@@ -282,7 +300,7 @@ def _frame_from_job(state: Any, job_id: str, timestamp_s: Optional[float]) -> by
             retry_after=2,
         )
     path = _job_video_path(state, job_id)
-    if not os.path.exists(path):
+    if not _ensure_video(state, job_id, path):
         raise APIError(ErrorCode.JOB_EXPIRED, "that clip expired; its frames are gone", status=410)
     return frames.extract_frame(path, timestamp_s)
 
@@ -419,7 +437,7 @@ async def generate(body: GenerateRequest, request: Request):
 
 @app.get("/v1/jobs/{job_id}", response_model=JobView)
 async def get_job(job_id: str, request: Request):
-    job = request.app.state.store.get(job_id)
+    job = await asyncio.to_thread(_load_job, request.app.state, job_id)
     if not job:
         raise APIError(ErrorCode.JOB_NOT_FOUND, f"no job {job_id}", status=404)
     return _job_view(job, request)
@@ -427,7 +445,7 @@ async def get_job(job_id: str, request: Request):
 
 @app.get("/v1/jobs/{job_id}/video")
 async def get_video(job_id: str, request: Request):
-    job = request.app.state.store.get(job_id)
+    job = await asyncio.to_thread(_load_job, request.app.state, job_id)
     if not job:
         raise APIError(ErrorCode.JOB_NOT_FOUND, f"no job {job_id}", status=404)
     if job["status"] != "succeeded":
@@ -439,7 +457,7 @@ async def get_video(job_id: str, request: Request):
             retry_after=2,
         )
     path = os.path.join(request.app.state.data_dir, "videos", f"{job_id}.mp4")
-    if not os.path.exists(path):
+    if not await asyncio.to_thread(_ensure_video, request.app.state, job_id, path):
         raise APIError(ErrorCode.JOB_EXPIRED, "video expired; results are kept for a limited time", status=410)
     return FileResponse(path, media_type="video/mp4", filename=f"{job_id}.mp4")
 
@@ -451,7 +469,7 @@ async def job_frame(job_id: str, body: FrameRequest, request: Request):
     engine = (body.engine or "local").lower()
     if engine not in ("local", "space"):
         raise APIError(ErrorCode.INVALID_INPUT, "engine must be local or space", status=422)
-    job = state.store.get(job_id)
+    job = _load_job(state, job_id)
     if not job:
         raise APIError(ErrorCode.JOB_NOT_FOUND, f"no job {job_id}", status=404)
     if job["status"] != "succeeded":
@@ -463,7 +481,7 @@ async def job_frame(job_id: str, body: FrameRequest, request: Request):
             retry_after=2,
         )
     path = _job_video_path(state, job_id)
-    if not os.path.exists(path):
+    if not _ensure_video(state, job_id, path):
         raise APIError(ErrorCode.JOB_EXPIRED, "clip expired; its frames are gone", status=410)
 
     if engine == "space":

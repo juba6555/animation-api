@@ -291,6 +291,20 @@ Stable codes: `INVALID_INPUT`, `IMAGE_REQUIRED`, `IMAGE_TOO_LARGE`, `IMAGE_UNSUP
 `JOB_NOT_READY`, `GPU_TIER_DISABLED`, `RENDER_FAILED`, `TIMEOUT`, `NOT_FOUND`,
 `METHOD_NOT_ALLOWED`, `INTERNAL`. API errors never return HTML.
 
+## Results survive a restart
+
+The free host's disk is ephemeral: a restart or a redeploy wipes the job store and the clips. So every
+finished job is also written to a private Hugging Face dataset repo (`PERSIST_REPO`, default
+`Juba6555/animation-api-jobs`): a small JSON record plus the mp4.
+
+- `GET /v1/jobs/{id}` answers `200` after a restart, from that record.
+- `GET /v1/jobs/{id}/video` restores the clip to local disk on demand and serves it.
+- `POST /v1/jobs/{id}/frame` works after a restart too (the clip is restored first).
+- Writes happen in a background thread after a job finishes, so a slow Hub never delays a render. If the
+  Hub is unreachable the job still completes; only durability is lost, and it is logged as
+  `PERSIST_FAILED`.
+- `PERSIST_ENABLED=false` turns it off (tests run that way). Clips above 8 MB are not uploaded.
+
 ## Repository map
 
 | File | Purpose |

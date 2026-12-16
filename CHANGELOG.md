@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.2 — 2026-12-16
+
+- **A finished job survives a restart.** The free host wipes `/data` on restart, so `GET /v1/jobs/{id}`
+  used to answer `404 JOB_NOT_FOUND` for work the caller had already been told succeeded. Every finished
+  job is now also committed to a private Hub dataset (`PERSIST_REPO`, default
+  `Juba6555/animation-api-jobs`): the job record as JSON and the clip as mp4.
+- `GET /v1/jobs/{id}`, `GET /v1/jobs/{id}/video` and `POST /v1/jobs/{id}/frame` fall back to that copy:
+  the record answers 200, the clip is restored to disk on demand before it is served or a frame is taken.
+- Writes run in a daemon thread after the job finishes; a Hub failure never touches the render. Clips
+  over 8 MB are not uploaded. `PERSIST_ENABLED=false` disables it (tests do).
+- 45 tests (2 new: a job answered from the durable record, and persistence off in tests).
+
 ## v0.2.1 — 2026-12-16
 
 - **Shot chaining.** `POST /v1/jobs/{job_id}/frame` returns a frame of a finished clip as a base64 PNG,

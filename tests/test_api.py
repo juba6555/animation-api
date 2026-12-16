@@ -412,3 +412,33 @@ def test_generate_rejects_two_image_sources(client, png_b64):
     resp = client.post("/v1/generate", json={"image_base64": png_b64, "from_job": "job_x", **FAST})
     assert resp.status_code == 422
     assert resp.json()["error"]["code"] == "IMAGE_REQUIRED"
+
+
+def test_job_survives_a_restart_via_durable_record(client, monkeypatch):
+    """After a restart the local store is empty; the job must still answer 200 from the durable copy."""
+    from app import persist
+
+    record = {
+        "id": "job_persisted0001",
+        "status": "succeeded",
+        "tier": "generative",
+        "created_at": "2026-12-16T07:00:00Z",
+        "updated_at": "2026-12-16T07:00:21Z",
+        "request_id": "req_persisted",
+        "params": {"duration_s": 3.0, "tier": "generative"},
+        "result": {"tier": "generative", "space": "Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom", "bytes": 1000},
+        "error": None,
+    }
+    monkeypatch.setattr(persist, "load_job", lambda job_id: dict(record) if job_id == record["id"] else None)
+    resp = client.get(f"/v1/jobs/{record['id']}")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "succeeded"
+    assert body["result"]["tier"] == "generative"
+
+
+def test_persist_disabled_by_default_in_tests():
+    from app import persist
+
+    assert persist.enabled() is False
+    assert persist.load_job("job_whatever") is None

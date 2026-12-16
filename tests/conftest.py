@@ -14,6 +14,8 @@ os.environ.setdefault("LOG_LEVEL", "WARNING")
 # tests must never call a real Space: the generative tier is exercised with mocks only
 os.environ.setdefault("GENERATIVE_ENABLED", "false")
 os.environ.setdefault("PUBLIC_BASE_URL", "https://example.hf.space")
+# durability writes to the Hub: never from tests
+os.environ.setdefault("PERSIST_ENABLED", "false")
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 

@@ -1,8 +1,13 @@
 # STATE
 
-_Last updated: 2026-12-17 07:12 UTC by the 2.5d task agent._
+_Last updated: 2026-12-17 10:16 UTC by the maintenance session._
 
 ## Current status
+Maintenance, 2026-12-17 12:16 EET: 69 tests green, secrets scan clean, `/ready` ok (ffmpeg, ffprobe, 72 GB
+free, renderer selftest 1.7 s). The two stale quota variables were deleted from the Render environment
+(their window had passed at 06:18): the service now carries only `ENABLE_2P5D` and `HF_TOKEN`, and
+`/v1/quota` reports `exhausted false, remaining 300, declared null, exhausted_until_unix 0`, so
+`tier=generative` is accepted again on its real allowance. Live version 0.5.2, no code change this session.
 Optional model upscale, 2026-12-17 (v0.5.0): `upscale: true` on tier=2.5d sends the 540x960 render to
 `mushroom2508/video_upscaler` (HF Space, CPU, no key, no ZeroGPU) at factor 2.0 and delivers h264 1080x1920.
 Default false; measured 40.2 s for a 2.0 s clip on one core. The Space returns mpeg4 with no audio, so the

@@ -130,10 +130,14 @@ def upscale(src: str, out_path: str, *, factor: float = FACTOR, timeout_s: float
         dims = _probe_dims(raw)
         # the Space drops the audio track and returns mpeg4: put our audio back and re-encode to the
         # h264/yuv420p every other tier delivers, so a 2.5d clip plays anywhere the rest do
+        # -threads 1 on both sides is not tuning: libx264 sizes its thread pool from the cores the
+        # container reports, and on the free host that is what pushed the instance over 512 MB and
+        # restarted it mid-encode (2026-12-17 07:17Z). One thread measures 90 MB instead of 208 MB.
         subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", raw, "-i", src,
-             "-map", "0:v:0", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", out_path],
+            ["ffmpeg", "-y", "-loglevel", "error", "-threads", "1", "-filter_threads", "1",
+             "-i", raw, "-i", src,
+             "-map", "0:v:0", "-map", "1:a?", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
+             "-pix_fmt", "yuv420p", "-threads", "1", "-c:a", "aac", "-b:a", "192k", "-shortest", out_path],
             check=True,
         )
     finally:

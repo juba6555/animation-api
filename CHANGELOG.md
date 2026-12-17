@@ -14,6 +14,11 @@
   `result.upscale`.
 - A failed upscale never loses the clip: the job still succeeds with `result.upscale.ok: false` and
   `upscaled_by: "lanczos"`, so the caller can see exactly what they got.
+- **The first live attempt restarted the instance.** At 07:17Z the re-encode of the 1080x1920 result
+  pushed the free instance past 512 MB and it restarted mid-encode (the job was lost with it). libx264
+  sizes its thread pool from the cores the container reports, which is why a 1-core measurement (208 MB)
+  did not predict it. The re-encode now runs `-threads 1 -filter_threads 1 -preset ultrafast`: 90 MB
+  measured instead of 208 MB, verified with a full upscale at 39.0 s for a 2.0 s clip.
 - The gate and the tier are untouched: the gate still runs on the rendered clip, before any upscale.
 - 69 tests (3 new: default off, 2.5d-only, switchable off per host).
 

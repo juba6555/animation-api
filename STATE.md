@@ -1,8 +1,11 @@
 # STATE
 
-_Last updated: 2026-12-16 22:08 UTC by the 2.5d task agent._
+_Last updated: 2026-12-17 07:05 UTC by the 2.5d task agent._
 
 ## Current status
+Morning check, 2026-12-17 09:04 EET: the service is up on its own (no rebuild, no recreate) at v0.4.2,
+persist clean (`failures_today 0`, `consecutive 0`, `last_ok true`), `/v1/quota` back to a full 300 s with
+`exhausted false` after the daily reset, `tier_2p5d` enabled with an empty queue.
 
 tier 2.5d is LIVE, 2026-12-16 22:05 UTC (v0.4.2):
 - Render deploy `a2d3db4` built with onnxruntime + opencv-headless and both models baked in

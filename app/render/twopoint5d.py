@@ -170,6 +170,7 @@ def render(
     out_w: int = 1080,
     out_h: int = 1920,
     timeout_s: float = 900.0,
+    keep_render_res: bool = False,
 ) -> Dict[str, Any]:
     """Render one 2.5D clip. Raises PlateRejected / TimeoutError / RuntimeError; never returns a short clip."""
     if not os.path.exists(SCRIPT):
@@ -190,6 +191,9 @@ def render(
     if budget <= 30:
         raise TimeoutError("depth pass left no time for the render")
     # 2) the render itself, scaled to the delivery size in the same ffmpeg pass (one encode)
+    if keep_render_res:
+        # a model upscale follows, so do not spend an encode on the lanczos scale first
+        out_w, out_h = render_w, render_h
     gate_npz = out_path + ".gate.npz"
     cmd = [
         sys.executable, SCRIPT, plate_path, wav_path, out_path,

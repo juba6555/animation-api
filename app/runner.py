@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 from . import frames, persist, scene
 from .config import Settings
 from .errors import ErrorCode
-from .render import generative, still2motion, twopoint5d
+from .render import generative, still2motion, twopoint5d, upscale as upscaler
 from .render.probe import probe_video
 from .store import JobStore
 from .validate import store_upload
@@ -260,6 +260,7 @@ class Runner:
                 out_w=int(params.get("output_width") or self.settings.two_point5d_out_w),
                 out_h=int(params.get("output_height") or self.settings.two_point5d_out_h),
                 timeout_s=float(self.settings.two_point5d_timeout_s),
+                keep_render_res=bool(params.get("upscale")),
             )
         except twopoint5d.PlateRejected as exc:
             logger.warning(
@@ -289,6 +290,29 @@ class Runner:
             )
             self._persist(job_id)
             return
+        if params.get("upscale"):
+            # opt-in only: a real model upscale on a public HF Space, after the gate has already passed
+            tmp = out_path + ".upscaled.mp4"
+            try:
+                info["upscale"] = upscaler.upscale(
+                    out_path,
+                    tmp,
+                    factor=float(self.settings.upscale_factor),
+                    timeout_s=float(self.settings.upscale_timeout_s),
+                )
+                os.replace(tmp, out_path)
+                info["output_res"] = info["upscale"]["output_res"]
+                info["upscaled"] = True
+                info["upscaled_by"] = "model"
+            except Exception as exc:  # noqa: BLE001 - the clip we already have is good; say what happened
+                logger.warning("model upscale failed", extra={"job_id": job_id, "error_code": "UPSCALE_FAILED"})
+                info["upscale"] = {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:300])}
+                info["upscaled_by"] = "lanczos"
+                if os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
         probed = probe_video(out_path)
         info.update(probed)
         info.pop("path", None)

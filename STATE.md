@@ -1,8 +1,12 @@
 # STATE
 
-_Last updated: 2026-12-17 07:05 UTC by the 2.5d task agent._
+_Last updated: 2026-12-17 07:12 UTC by the 2.5d task agent._
 
 ## Current status
+Optional model upscale, 2026-12-17 (v0.5.0): `upscale: true` on tier=2.5d sends the 540x960 render to
+`mushroom2508/video_upscaler` (HF Space, CPU, no key, no ZeroGPU) at factor 2.0 and delivers h264 1080x1920.
+Default false; measured 40.2 s for a 2.0 s clip on one core. The Space returns mpeg4 with no audio, so the
+clip is re-encoded to h264 and our audio is remuxed back. A failed upscale keeps the lanczos clip and says so.
 Morning check, 2026-12-17 09:04 EET: the service is up on its own (no rebuild, no recreate) at v0.4.2,
 persist clean (`failures_today 0`, `consecutive 0`, `last_ok true`), `/v1/quota` back to a full 300 s with
 `exhausted false` after the daily reset, `tier_2p5d` enabled with an empty queue.

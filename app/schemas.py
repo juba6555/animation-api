@@ -43,6 +43,13 @@ class GenerateRequest(BaseModel):
     )
     steady: Optional[bool] = Field(default=None, description="tier=2.5d: hold the camera still between moves.")
     clean: Optional[bool] = Field(default=None, description="tier=2.5d: no haze, no glow (product shots).")
+    upscale: Optional[bool] = Field(
+        default=None,
+        description=(
+            "tier=2.5d: upscale the rendered clip with a real model on a public HF Space instead of the "
+            "built-in lanczos scale (default false). Costs about 20 s of extra time per second of video."
+        ),
+    )
     audio_base64: Optional[str] = Field(
         default=None,
         description=(

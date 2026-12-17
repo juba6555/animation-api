@@ -711,6 +711,13 @@ async def limits(request: Request):
             "delivery_res_default": f"{settings.two_point5d_out_w}x{settings.two_point5d_out_h}",
             "dolly": [0.02, settings.two_point5d_max_dolly],
             "plate": {"min_side": 640, "max_aspect": 0.75},
+            "upscale_available": bool(settings.upscale_available),
+            "upscale_default": False,
+            "upscale_note": (
+                "send upscale:true to have the rendered clip upscaled by a real model on a public Hugging Face "
+                "Space instead of the built-in lanczos scale. Measured 2026-12-17: 2.0 s of video took 36 s. "
+                "It costs about 20 s per second of video on top of the render, so it is off by default."
+            ),
             "typical_render_s": "12-20 per 4s clip on 1 core at 720x1280; the free host is slower",
             "memory_measured_mb": {
                 "1080x1920_render": 553,

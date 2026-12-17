@@ -143,6 +143,7 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
     if tier not in ("auto", "still2motion", "generative", "gpu", "2.5d"):
         raise _fail(ErrorCode.INVALID_INPUT, "tier must be auto, generative, still2motion, 2.5d or gpu", "tier")
     dolly = steady = clean = audio_bytes = None
+    upscale = False
     out_w = out_h = None
     if tier == "2.5d":
         if not settings.enable_2p5d:
@@ -178,6 +179,14 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
             )
         steady = bool(body.get("steady"))
         clean = bool(body.get("clean"))
+        upscale = bool(body.get("upscale"))
+        if upscale and not settings.upscale_available:
+            raise APIError(
+                ErrorCode.INVALID_INPUT,
+                "upscale is turned off on this deployment",
+                status=422,
+                details={"field": "upscale", "use_instead": "leave it out and the clip is scaled with lanczos"},
+            )
         out_w = int(body.get("output_width") or settings.two_point5d_out_w)
         out_h = int(body.get("output_height") or settings.two_point5d_out_h)
         for name, value in (("output_width", out_w), ("output_height", out_h)):
@@ -247,9 +256,17 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
         "source": "frame" if from_job else ("url" if image_url else "base64"),
         "source_ref": (str(body.get("source_ref") or "") or (image_url or ""))[:300],
     }
+    if body.get("upscale") and tier != "2.5d":
+        raise _fail(
+            ErrorCode.INVALID_INPUT,
+            "upscale is only available with tier=2.5d",
+            "upscale",
+            use_instead="tier=2.5d renders at 540x960; the other tiers render at the size you ask for",
+        )
     if tier == "2.5d":
         params.update(
             {
+                "upscale": upscale,
                 "dolly": dolly,
                 "steady": steady,
                 "clean": clean,

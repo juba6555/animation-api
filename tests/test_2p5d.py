@@ -80,3 +80,23 @@ def test_narration_is_carried_as_bytes_not_in_params():
     params, _ = validate.normalize_request(_body(audio_base64=wav), _on())
     assert params["has_audio"] is True
     assert params["_audio_bytes"].startswith(b"RIFF")
+
+
+def test_upscale_defaults_off():
+    params, _ = validate.normalize_request(_body(), _on())
+    assert params["upscale"] is False
+
+
+def test_upscale_is_opt_in_and_2p5d_only():
+    params, _ = validate.normalize_request(_body(upscale=True), _on())
+    assert params["upscale"] is True
+    with pytest.raises(APIError) as exc:
+        validate.normalize_request({"tier": "still2motion", "image_base64": _png(1080, 1920), "duration_s": 1.5, "upscale": True}, _on())
+    assert exc.value.details["field"] == "upscale"
+
+
+def test_upscale_can_be_switched_off_on_the_host():
+    off = dataclasses.replace(_on(), upscale_available=False)
+    with pytest.raises(APIError) as exc:
+        validate.normalize_request(_body(upscale=True), off)
+    assert exc.value.status == 422

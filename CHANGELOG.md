@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.5.0 — 2026-12-17 (optional model upscale for 2.5d, off by default)
+
+- `POST /v1/generate` takes `upscale: true` for `tier=2.5d`. The render then stays at 540x960 (no lanczos
+  scale in the encode) and a real model on a public HF Space (`mushroom2508/video_upscaler`, cpu-basic, no
+  key, no ZeroGPU quota) turns it into 1080x1920 at factor 2.0.
+- **Default is false** and `/v1/limits` says so: `upscale_available`, `upscale_default: false`, plus a note
+  with the measured cost. Asking for it on any other tier is a 422, not a silent no-op.
+- Measured 2026-12-17 on one core: a 2.0 s clip took **40.2 s** end to end (upload + Space + download +
+  re-encode). The contract quotes ~13 s per second of video; plan for ~20 s per second on the free host.
+- The Space returns **mpeg4 with no audio track**, so the clip is re-encoded to h264/yuv420p (what every
+  other tier delivers) and the narration is remuxed back from our own render. Both are stated in
+  `result.upscale`.
+- A failed upscale never loses the clip: the job still succeeds with `result.upscale.ok: false` and
+  `upscaled_by: "lanczos"`, so the caller can see exactly what they got.
+- The gate and the tier are untouched: the gate still runs on the rendered clip, before any upscale.
+- 69 tests (3 new: default off, 2.5d-only, switchable off per host).
+
 ## v0.4.2 — 2026-12-16 (the station's gate moves into its own process; tier 2.5d goes live)
 
 - **The gate code is untouched.** `verify_station()` and `flat_control_corr()` are called with the same

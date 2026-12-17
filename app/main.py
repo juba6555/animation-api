@@ -715,8 +715,11 @@ async def limits(request: Request):
             "upscale_default": False,
             "upscale_note": (
                 "send upscale:true to have the rendered clip upscaled by a real model on a public Hugging Face "
-                "Space instead of the built-in lanczos scale. Measured 2026-12-17: 2.0 s of video took 36 s. "
-                "It costs about 20 s per second of video on top of the render, so it is off by default."
+                "Space instead of the built-in lanczos scale. Measured on this free host 2026-12-17 "
+                "(job_c212f4844c184a8e): a 2.0 s clip took 122 s end to end, of which the upscale step alone was "
+                "50.3 s, i.e. about 25 s per second of video (the Space's own contract quotes 13 s). A 5 s clip "
+                "is therefore roughly 4 minutes. The Space returns mpeg4 with no audio track, so the clip is "
+                "re-encoded to h264 and the narration remuxed back. Off by default for that cost."
             ),
             "typical_render_s": "12-20 per 4s clip on 1 core at 720x1280; the free host is slower",
             "memory_measured_mb": {

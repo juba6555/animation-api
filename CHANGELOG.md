@@ -11,7 +11,10 @@
   re-encode). The contract quotes ~13 s per second of video; plan for ~20 s per second on the free host.
 - The Space returns **mpeg4 with no audio track**, so the clip is re-encoded to h264/yuv420p (what every
   other tier delivers) and the narration is remuxed back from our own render. Both are stated in
-  `result.upscale`.
+  `result.upscale`. The mpeg4 output is also why the re-encode exists at all, and that re-encode is what
+  first pushed the instance over its memory limit.
+- **Measured cost, as published in `/v1/limits`** (job_c212f4844c184a8e): a 2.0 s clip took 122 s end to
+  end, the upscale step alone 50.3 s, about 25 s per second of video against the Space's quoted 13 s.
 - A failed upscale never loses the clip: the job still succeeds with `result.upscale.ok: false` and
   `upscaled_by: "lanczos"`, so the caller can see exactly what they got.
 - **The first live attempt restarted the instance.** At 07:17Z the re-encode of the 1080x1920 result

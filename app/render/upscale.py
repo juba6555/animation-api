@@ -163,7 +163,9 @@ def upscale(src: str, out_path: str, *, factor: float = FACTOR, timeout_s: float
         "input_res": "%dx%d" % _probe_dims(src),
         "output_res": "%dx%d" % out_dims,
         "space_res": "%dx%d" % dims,
-        "snapped_to": None if not target or out_dims == tuple(target) else "%dx%d" % tuple(target),
+        # the Space's own size when it differs from what was asked for, so a snap is visible even though
+        # the delivered file is exactly the requested size
+        "snapped_to": "%dx%d" % tuple(target) if (target and dims != tuple(target)) else None,
         "seconds": round(time.time() - started, 1),
         "audio": "remuxed from the rendered clip (the Space returns video only)",
         "reencoded": "mpeg4 from the Space -> h264 yuv420p to match the other tiers",

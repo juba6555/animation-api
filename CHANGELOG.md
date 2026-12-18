@@ -10,7 +10,8 @@
   output, and the libx264 thread-pool OOM of 2026-12-17 written down as the high-severity incident it was.
 - **The Space rounds the upscale to an even width**: a 1.5x request for 810x1440 came back 808x1440. The
   remux now scales to the exact requested size when it is off, and `result.upscale` reports `space_res`
-  and `snapped_to` so the two numbers are both visible.
+  and `snapped_to` so the two numbers are both visible. Verified live: asked 810x1440, the Space
+  returned 808x1440, the delivered clip is exactly 810x1440.
 - 72 tests (2 new for the factor rule).
 
 ## v0.5.0 — 2026-12-17 (optional model upscale for 2.5d, off by default)

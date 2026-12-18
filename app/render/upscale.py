@@ -152,8 +152,10 @@ def upscale(src: str, out_path: str, *, factor: float = FACTOR, timeout_s: float
         except OSError:
             pass
     out_dims = _probe_dims(out_path)
-    if out_dims != dims:
-        raise UpscaleFailed("the remuxed file lost its video stream")
+    expected = tuple(target) if target else dims
+    if out_dims != expected:
+        # a broken remux shows up here as a missing or wrong-sized video stream
+        raise UpscaleFailed("the remuxed file is %dx%d, not the %dx%d that was asked for" % (out_dims + expected))
     return {
         "provider": SPACE.split("//")[-1],
         "model_name": MODEL_NAME,

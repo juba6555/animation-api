@@ -1,8 +1,15 @@
 # STATE
 
-_Last updated: 2026-12-18 10:16 UTC by the maintenance session._
+_Last updated: 2026-12-18 10:39 UTC by the maintenance session._
 
 ## Current status
+Upscale size contract, 2026-12-18 12:39 EET (v0.5.6): the factor follows the requested output size (810x1440
+-> 1.5x of the 540x960 render), a size that is not a clean multiple of the render is a 422 naming the render
+resolution, and the Space's own rounding is snapped back to the requested size. Verified live on the public
+URL: asked 810x1440, the Space returned 808x1440, the delivered clip is exactly 810x1440 (`space_res` and
+`snapped_to` say so). One real failure surfaced and was fixed on the way: the post-upscale size check
+compared against the Space's size, so every snapped clip fell back to lanczos with `upscale.ok false`
+(job_57a3ea2374c64ab7) - the fallback kept the clip and said why, which is the behaviour we want.
 Maintenance, 2026-12-18 12:16 EET: 72 tests green, secrets clean, `/ready` ok (ffmpeg, ffprobe, 69 GB free,
 selftest 1.6 s), `/v1/quota` clean (no declared state left). Top fix this session: the upscale factor is now
 derived from the requested output size instead of a fixed 2.0, so `upscale:true` can no longer return a

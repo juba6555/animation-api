@@ -298,6 +298,7 @@ class Runner:
                     out_path,
                     tmp,
                     factor=float(params.get("upscale_factor") or self.settings.upscale_factor),
+                    target=(int(params.get("output_width") or 0), int(params.get("output_height") or 0)),
                     timeout_s=float(self.settings.upscale_timeout_s),
                 )
                 os.replace(tmp, out_path)

@@ -8,6 +8,9 @@
   render resolution; a factor outside the model's 1.1-4.0 range is a 422 that names the factor.
 - `KNOWN_ISSUES` catches up with reality: the 540x960 render, the measured upscale cost, the Space's mpeg4
   output, and the libx264 thread-pool OOM of 2026-12-17 written down as the high-severity incident it was.
+- **The Space rounds the upscale to an even width**: a 1.5x request for 810x1440 came back 808x1440. The
+  remux now scales to the exact requested size when it is off, and `result.upscale` reports `space_res`
+  and `snapped_to` so the two numbers are both visible.
 - 72 tests (2 new for the factor rule).
 
 ## v0.5.0 — 2026-12-17 (optional model upscale for 2.5d, off by default)

@@ -106,7 +106,8 @@ def _wait(client: httpx.Client, event_id: str, deadline: float) -> str:
     raise UpscaleFailed("the result stream ended without a verdict")
 
 
-def upscale(src: str, out_path: str, *, factor: float = FACTOR, timeout_s: float = 300.0) -> Dict[str, Any]:
+def upscale(src: str, out_path: str, *, factor: float = FACTOR, timeout_s: float = 300.0,
+            target: Optional[tuple] = None) -> Dict[str, Any]:
     """Upscale `src` and write `out_path` with the original audio back. Raises UpscaleFailed."""
     if not available():
         raise UpscaleFailed("the upscaler is disabled on this deployment (UPSCALE_ENABLED)")
@@ -130,13 +131,18 @@ def upscale(src: str, out_path: str, *, factor: float = FACTOR, timeout_s: float
         dims = _probe_dims(raw)
         # the Space drops the audio track and returns mpeg4: put our audio back and re-encode to the
         # h264/yuv420p every other tier delivers, so a 2.5d clip plays anywhere the rest do
+        # The Space rounds the result to an even width (1.5x of 540 came back 808, not 810), so scale to
+        # the size the caller actually asked for when it is off by a pixel or two.
+        scale = []
+        if target and dims != tuple(target):
+            scale = ["-vf", "scale=%d:%d:flags=lanczos" % (int(target[0]), int(target[1]))]
         # -threads 1 on both sides is not tuning: libx264 sizes its thread pool from the cores the
         # container reports, and on the free host that is what pushed the instance over 512 MB and
         # restarted it mid-encode (2026-12-17 07:17Z). One thread measures 90 MB instead of 208 MB.
         subprocess.run(
             ["ffmpeg", "-y", "-loglevel", "error", "-threads", "1", "-filter_threads", "1",
              "-i", raw, "-i", src,
-             "-map", "0:v:0", "-map", "1:a?", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
+             "-map", "0:v:0", "-map", "1:a?"] + scale + ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
              "-pix_fmt", "yuv420p", "-threads", "1", "-c:a", "aac", "-b:a", "192k", "-shortest", out_path],
             check=True,
         )
@@ -154,6 +160,8 @@ def upscale(src: str, out_path: str, *, factor: float = FACTOR, timeout_s: float
         "factor": factor,
         "input_res": "%dx%d" % _probe_dims(src),
         "output_res": "%dx%d" % out_dims,
+        "space_res": "%dx%d" % dims,
+        "snapped_to": None if not target or out_dims == tuple(target) else "%dx%d" % tuple(target),
         "seconds": round(time.time() - started, 1),
         "audio": "remuxed from the rendered clip (the Space returns video only)",
         "reencoded": "mpeg4 from the Space -> h264 yuv420p to match the other tiers",

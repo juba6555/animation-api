@@ -1,8 +1,12 @@
 # STATE
 
-_Last updated: 2026-12-18 10:39 UTC by the maintenance session._
+_Last updated: 2026-12-18 18:05 UTC by the 2.5d task agent._
 
 ## Current status
+Host outage, 2026-12-18 19:55-20:02 EET: `/health` answered 502 for 7 minutes while the dashboard showed
+"Live" and the logs had been quiet for an hour. No crash, no failed build, no OOM, no restart event, free
+instance hours 17.73/750, service not suspended. A redeploy of the same commit (v0.5.6) restored it in ~85 s
+with durable state reloaded from the Hub. Recorded as KNOWN_ISSUES 14; not a code change.
 Upscale size contract, 2026-12-18 12:39 EET (v0.5.6): the factor follows the requested output size (810x1440
 -> 1.5x of the 540x960 render), a size that is not a clean multiple of the render is a 422 naming the render
 resolution, and the Space's own rounding is snapped back to the requested size. Verified live on the public

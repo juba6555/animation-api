@@ -100,3 +100,24 @@ def test_upscale_can_be_switched_off_on_the_host():
     with pytest.raises(APIError) as exc:
         validate.normalize_request(_body(upscale=True), off)
     assert exc.value.status == 422
+
+
+def test_upscale_factor_follows_the_requested_size():
+    params, _ = validate.normalize_request(_body(upscale=True, output_width=1080, output_height=1920), _on())
+    assert params["upscale_factor"] == pytest.approx(2.0)
+    # 540x960 render -> 810x1440 is exactly 1.5x, inside the model's range
+    params, _ = validate.normalize_request(_body(upscale=True, output_width=810, output_height=1440), _on())
+    assert params["upscale_factor"] == pytest.approx(1.5)
+
+
+def test_upscale_accepts_any_size_with_the_render_aspect():
+    # 720x1280 is the same 9:16 as the 540x960 render, so it is a clean 1.33x and must be accepted
+    params, _ = validate.normalize_request(_body(upscale=True, output_width=720, output_height=1280), _on())
+    assert params["upscale_factor"] == pytest.approx(720 / 540)
+
+
+def test_upscale_rejects_a_size_the_render_cannot_reach():
+    with pytest.raises(APIError) as exc:
+        validate.normalize_request(_body(upscale=True, output_width=1080, output_height=1080), _on())
+    assert exc.value.details["field"] == "output_width"
+    assert exc.value.details["render_res"] == "540x960"

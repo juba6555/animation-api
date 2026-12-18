@@ -180,6 +180,7 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
         steady = bool(body.get("steady"))
         clean = bool(body.get("clean"))
         upscale = bool(body.get("upscale"))
+        upscale_factor = None
         if upscale and not settings.upscale_available:
             raise APIError(
                 ErrorCode.INVALID_INPUT,
@@ -189,6 +190,28 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
             )
         out_w = int(body.get("output_width") or settings.two_point5d_out_w)
         out_h = int(body.get("output_height") or settings.two_point5d_out_h)
+        if upscale:
+            # the model upscales the rendered frame, so the requested delivery size decides the factor.
+            # A size the renderer's aspect cannot reach is a 422, never a quietly different clip.
+            rw, rh = settings.two_point5d_render_w, settings.two_point5d_render_h
+            if out_w * rh != out_h * rw:
+                raise _fail(
+                    ErrorCode.INVALID_INPUT,
+                    f"output {out_w}x{out_h} does not have the rendered frame's aspect "
+                    f"({rw}x{rh}); with upscale:true the clip can only be a whole multiple of the render",
+                    "output_width",
+                    render_res=f"{rw}x{rh}",
+                )
+            upscale_factor = out_w / float(rw)
+            if not (1.1 <= upscale_factor <= 4.0):
+                raise _fail(
+                    ErrorCode.INVALID_INPUT,
+                    f"output {out_w}x{out_h} needs an upscale factor of {upscale_factor:.2f}, outside the "
+                    "model's 1.1-4.0 range",
+                    "output_width",
+                    factor=round(upscale_factor, 3),
+                    render_res=f"{rw}x{rh}",
+                )
         for name, value in (("output_width", out_w), ("output_height", out_h)):
             if value % 2 or not (128 <= value <= 2160):
                 raise _fail(ErrorCode.INVALID_INPUT, f"{name} must be even and between 128 and 2160", name)
@@ -267,6 +290,7 @@ def normalize_request(body: Dict[str, Any], settings: Settings) -> Tuple[Dict[st
         params.update(
             {
                 "upscale": upscale,
+                "upscale_factor": upscale_factor,
                 "dolly": dolly,
                 "steady": steady,
                 "clean": clean,

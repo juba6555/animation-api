@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.5.3 — 2026-12-18 (upscale factor follows the requested size; docs catch up)
+
+- **The upscale factor is derived from `output_width`/`output_height`**, not hardcoded at 2.0. A caller who
+  asks for 720x1280 with `upscale:true` now gets 720x1280 (a clean 1.33x of the 540x960 render) instead of
+  a silent 1080x1920. A size that is not a whole multiple of the render's aspect is a 422 that names the
+  render resolution; a factor outside the model's 1.1-4.0 range is a 422 that names the factor.
+- `KNOWN_ISSUES` catches up with reality: the 540x960 render, the measured upscale cost, the Space's mpeg4
+  output, and the libx264 thread-pool OOM of 2026-12-17 written down as the high-severity incident it was.
+- 72 tests (2 new for the factor rule).
+
 ## v0.5.0 — 2026-12-17 (optional model upscale for 2.5d, off by default)
 
 - `POST /v1/generate` takes `upscale: true` for `tier=2.5d`. The render then stays at 540x960 (no lanczos

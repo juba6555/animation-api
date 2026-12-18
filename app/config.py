@@ -26,7 +26,7 @@ def _float(name: str, default: float) -> float:
 
 @dataclass(frozen=True)
 class Settings:
-    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.5.2"))
+    version: str = field(default_factory=lambda: os.getenv("APP_VERSION", "0.5.3"))
     data_dir: str = field(default_factory=lambda: os.getenv("DATA_DIR", "/data"))
 
     # generation limits

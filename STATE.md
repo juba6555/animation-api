@@ -1,8 +1,12 @@
 # STATE
 
-_Last updated: 2026-12-17 10:16 UTC by the maintenance session._
+_Last updated: 2026-12-18 10:16 UTC by the maintenance session._
 
 ## Current status
+Maintenance, 2026-12-18 12:16 EET: 72 tests green, secrets clean, `/ready` ok (ffmpeg, ffprobe, 69 GB free,
+selftest 1.6 s), `/v1/quota` clean (no declared state left). Top fix this session: the upscale factor is now
+derived from the requested output size instead of a fixed 2.0, so `upscale:true` can no longer return a
+different size than the one asked for (v0.5.3). KNOWN_ISSUES refreshed with the 2.5d/upscale facts.
 Maintenance, 2026-12-17 12:16 EET: 69 tests green, secrets scan clean, `/ready` ok (ffmpeg, ffprobe, 72 GB
 free, renderer selftest 1.7 s). The two stale quota variables were deleted from the Render environment
 (their window had passed at 06:18): the service now carries only `ENABLE_2P5D` and `HF_TOKEN`, and

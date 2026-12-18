@@ -297,7 +297,7 @@ class Runner:
                 info["upscale"] = upscaler.upscale(
                     out_path,
                     tmp,
-                    factor=float(self.settings.upscale_factor),
+                    factor=float(params.get("upscale_factor") or self.settings.upscale_factor),
                     timeout_s=float(self.settings.upscale_timeout_s),
                 )
                 os.replace(tmp, out_path)

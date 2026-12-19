@@ -1,12 +1,18 @@
 # STATE
 
-_Last updated: 2026-12-18 18:05 UTC by the 2.5d task agent._
+_Last updated: 2026-12-19 10:12 UTC._
 
 ## Current status
-Host outage, 2026-12-18 19:55-20:02 EET: `/health` answered 502 for 7 minutes while the dashboard showed
-"Live" and the logs had been quiet for an hour. No crash, no failed build, no OOM, no restart event, free
-instance hours 17.73/750, service not suspended. A redeploy of the same commit (v0.5.6) restored it in ~85 s
-with durable state reloaded from the Hub. Recorded as KNOWN_ISSUES 14; not a code change.
+Maintenance, 2026-12-19 12:12 EET: 72 tests passed; secret scan clean. Public health and readiness
+passed on v0.5.6 (self-test 1265 ms); limits showed an empty queue and no persistence alert. The quota
+endpoint showed no active or stale override; no account or runtime changes were needed.
+
+Render Free Tier incident, 2026-12-18/19: public health returned 502 while the dashboard still showed live.
+The 20:03 EET redeploy of docs-only commit 88d0459 brought back v0.5.6 briefly; 502 recurred by 20:56.
+Render confirmed a platform incident affecting free services and marked it resolved at 23:48 EET.
+After one failed cold-start probe, public health returned 200 again at 00:18 EET with persistence loaded
+and no alert. No second redeploy, restart, app fix, or always-on probe was used. See KNOWN_ISSUES 14.
+
 Upscale size contract, 2026-12-18 12:39 EET (v0.5.6): the factor follows the requested output size (810x1440
 -> 1.5x of the 540x960 render), a size that is not a clean multiple of the render is a 422 naming the render
 resolution, and the Space's own rounding is snapped back to the requested size. Verified live on the public

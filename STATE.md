@@ -1,8 +1,15 @@
 # STATE
 
-_Last updated: 2026-12-19 10:12 UTC._
+_Last updated: 2026-12-20 13:02 UTC._
 
 ## Current status
+
+Persistence watch, 2026-12-20: Render logged one job-record write timeout at 2026-12-19 12:54:42 UTC.
+No second PERSIST_FAILED event appeared through 2026-12-20 12:54:42 UTC in Render application logs.
+A separate stats-write error at 2026-12-19 01:02:44 UTC predates that 24-hour watch. At closeout,
+public health was OK with zero UTC-day or consecutive persistence failures and no degradation alert.
+No known issue opened for recurrence in this window. No code, retry, hosting, or deployment change.
+
 Maintenance, 2026-12-19 12:12 EET: 72 tests passed; secret scan clean. Public health and readiness
 passed on v0.5.6 (self-test 1265 ms); limits showed an empty queue and no persistence alert. The quota
 endpoint showed no active or stale override; no account or runtime changes were needed.

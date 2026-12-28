@@ -1,14 +1,20 @@
 openapi: 3.1.0
 info:
   title: Juba Animation API
-  description: Free, public, asynchronous animation API. Send a still image, get an
-    MP4 back. Tier 1 (still2motion) runs on CPU with no quota. Generative GPU tiers
-    are documented in /v1/models.
-  version: 0.1.2
+  description: 'Free, public, asynchronous image-to-video API. POST a still image, poll the job, download an MP4.
+
+    This document is generated from the running service (v0.5.6) and committed as API_SPEC.yaml.
+
+    The narrative contract, the error catalog with checked status codes, and the limits table live in API.md. Every failure
+    under /v1 is JSON: {"error": {"code", "message", "request_id", "details"}}.'
+  version: 0.5.6
 paths:
   /health:
     get:
       summary: Health
+      description: 'Process alive. Always 200 while the app runs. Carries the `persist` block (attempts, failures today, consecutive
+        failures, last error, loaded_from_hub) and `alerts.persist_degraded`. Note: `failures_today` does not count the stats
+        commit; see KNOWN_ISSUES #15.'
       operationId: health_health_get
       responses:
         '200':
@@ -26,9 +32,10 @@ paths:
           content:
             application/json:
               schema: {}
+      description: ffmpeg and ffprobe present, disk above the floor, renderer self-test passed. 200, or 503 with `problems[]`.
   /v1/generate:
     post:
-      summary: Generate
+      summary: Accept a job
       operationId: generate_v1_generate_post
       requestBody:
         content:
@@ -49,9 +56,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      description: 'Returns 202 with `job_id` and `status_url`; 202 is not done, poll `GET /v1/jobs/{job_id}`. Send exactly
+        one of `image_url`, `image_base64` or `from_job` (otherwise 422 IMAGE_REQUIRED). `Idempotency-Key` makes a retry return
+        the original job (200 with `X-Idempotent-Replay: true`).'
   /v1/jobs/{job_id}:
     get:
-      summary: Get Job
+      summary: Job state
       operationId: get_job_v1_jobs__job_id__get
       parameters:
       - name: job_id
@@ -73,8 +83,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      description: '`queued`, `running`, `succeeded`, `failed` or `canceled`, plus `result` or `error`, and `poll_after_s`
+        (2 while running, 60 when parked waiting for the generative allowance).'
     delete:
-      summary: Cancel Job
+      summary: Cancel
       operationId: cancel_job_v1_jobs__job_id__delete
       parameters:
       - name: job_id
@@ -95,9 +107,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      description: 'Cancels a queued job (status becomes `canceled`, `error.code = JOB_CANCELED`). A running render cannot
+        be canceled: 409 JOB_NOT_READY.'
   /v1/jobs/{job_id}/video:
     get:
-      summary: Get Video
+      summary: The MP4
       operationId: get_video_v1_jobs__job_id__video_get
       parameters:
       - name: job_id
@@ -118,9 +132,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      description: 409 JOB_NOT_READY while the job still runs, 410 JOB_EXPIRED after the 1 hour video retention.
+  /v1/jobs/{job_id}/frame:
+    post:
+      summary: One frame of a finished clip
+      description: 'base64 PNG. `engine: local` (default) uses ffmpeg on our CPU, no GPU and no quota; `engine: space` asks
+        the Space to extract it and queues on ZeroGPU. A timestamp past the end of the clip is clamped to the last frame,
+        not refused.'
+      operationId: job_frame_v1_jobs__job_id__frame_post
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FrameRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FrameResult'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/models:
     get:
-      summary: Models
+      summary: Tiers
       operationId: models_v1_models_get
       responses:
         '200':
@@ -128,18 +176,13 @@ paths:
           content:
             application/json:
               schema: {}
+      description: 'Each tier with `available`, `notes` and `limits`. Note: the `2.5d` note text still says PAUSED while `/v1/limits`
+        reports it enabled and it accepts jobs; `/v1/limits` is authoritative.'
   /v1/limits:
     get:
-      summary: Limits
-      description: |
-        Live limits. `tier_generative.quota_model` is `runs per day, not GPU-seconds`:
-        the account's free ZeroGPU allowance is measured at ~4-5 generative runs per day
-        for the whole Hugging Face account (measured 2026-12-15: 4 runs completed, the 5th
-        refused) and is shared with the operator's Kemet production station.
-        `runs_used_today` counts only the runs this API started since 00:00 UTC, so
-        `runs_remaining` is an upper bound. A request that cannot get a run returns a
-        succeeded job with `result.degraded: true` and `result.generative_fallback`,
-        never a silently different clip.
+      summary: Live limits
+      description: 'The values the running service enforces: CPU tier ranges, 2.5d gate and memory measurements, generative
+        quota state, rate limit, queue depth, retention.'
       operationId: limits_v1_limits_get
       responses:
         '200':
@@ -147,9 +190,46 @@ paths:
           content:
             application/json:
               schema: {}
+  /v1/quota:
+    get:
+      summary: Quota snapshot
+      description: 'GPU-seconds model and the generative runs-per-day model in one place: `exhausted`, `remaining_s`, `runs_used_today`,
+        `runs_remaining`.'
+      operationId: quota_v1_quota_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /v1/shots:
+    post:
+      summary: Scene of shots
+      description: Renders a list of prompts shot by shot, each its own job, chained through CPU-extracted frames and stitched
+        with ffmpeg. This deployment renders at most 1 shot per scene (MAX_SHOTS_PER_SCENE=1) and refuses more with 422 TIER_TOO_HEAVY
+        before any render; build a longer scene by chaining `/v1/jobs/{id}/frame` into `from_job`.
+      operationId: shots_v1_shots_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShotsRequest'
+        required: true
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/warmup:
     post:
-      summary: Warmup
+      summary: Warm up
       operationId: warmup_v1_warmup_post
       responses:
         '200':
@@ -158,8 +238,59 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WarmupResult'
+      description: Renders a tiny clip so the next real request does not pay the ~50-60 s free-tier cold start.
 components:
   schemas:
+    FrameRequest:
+      properties:
+        timestamp_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Timestamp S
+          description: Seconds into the clip. Omit for the last frame.
+        engine:
+          type: string
+          title: Engine
+          description: local (ffmpeg, no GPU, no quota) | space (the Space's /extract_frame, queues on ZeroGPU)
+          default: local
+      type: object
+      title: FrameRequest
+    FrameResult:
+      properties:
+        job_id:
+          type: string
+          title: Job Id
+        timestamp_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Timestamp S
+        engine:
+          type: string
+          title: Engine
+        media_type:
+          type: string
+          title: Media Type
+        bytes:
+          type: integer
+          title: Bytes
+        image_base64:
+          type: string
+          title: Image Base64
+        next_step:
+          additionalProperties: true
+          type: object
+          title: Next Step
+          default: {}
+      type: object
+      required:
+      - job_id
+      - engine
+      - media_type
+      - bytes
+      - image_base64
+      title: FrameResult
     GenerateRequest:
       properties:
         image_url:
@@ -168,6 +299,18 @@ components:
           - type: 'null'
           title: Image Url
           description: Public http(s) URL of a still image (png/jpg/webp).
+        from_job:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: From Job
+          description: 'Chain a shot: use a frame of this finished job''s clip as the input image.'
+        from_timestamp_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: From Timestamp S
+          description: 'With from_job: which frame to take. Omit for the last frame (the usual chain).'
         image_base64:
           anyOf:
           - type: string
@@ -211,11 +354,58 @@ components:
           - type: 'null'
           title: Seed
           description: Deterministic seed; same seed + same input = same clip.
+        output_width:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Output Width
+          description: 'Conform the finished clip to this width (CPU: cover + centre crop, never stretched).'
+        output_height:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Output Height
+          description: Conform height; send both or neither.
         tier:
           type: string
           title: Tier
-          description: auto | still2motion | gpu
-          default: auto
+          description: 'generative (default, strict: real generated motion, or a clear failure/queue when the free GPU allowance
+            is gone) | auto (explicit opt-in to the deterministic fallback, which is marked degraded with a reason) | still2motion
+            (CPU only, never generative) | 2.5d (CPU depth-parallax talking still, no GPU quota; takes audio_base64 and dolly,
+            and rejects a plate it cannot carry instead of returning a weaker clip)'
+          default: generative
+        dolly:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Dolly
+          description: 'tier=2.5d: strength of the forward push, 0.02-0.10 (default 0.08; past 0.10 silhouettes bend).'
+        steady:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Steady
+          description: 'tier=2.5d: hold the camera still between moves.'
+        clean:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Clean
+          description: 'tier=2.5d: no haze, no glow (product shots).'
+        upscale:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Upscale
+          description: 'tier=2.5d: upscale the rendered clip with a real model on a public HF Space instead of the built-in
+            lanczos scale (default false). Costs about 20 s of extra time per second of video.'
+        audio_base64:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Audio Base64
+          description: 'tier=2.5d: the narration the mouth follows (wav/mp3/m4a, base64 or data URI). Omit for a silent clip.
+            The clip is cut to duration_s.'
       type: object
       title: GenerateRequest
     HTTPValidationError:
@@ -297,6 +487,27 @@ components:
             type: object
           - type: 'null'
           title: Error
+        waiting_for:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Waiting For
+        waiting_until:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Waiting Until
+        progress:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Progress
+        poll_after_s:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Poll After S
       type: object
       required:
       - job_id
@@ -307,6 +518,129 @@ components:
       - request_id
       - params
       title: JobView
+    Shot:
+      properties:
+        prompt:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Prompt
+          description: What happens in this shot.
+        duration_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Duration S
+          description: This shot's length; defaults to the scene duration.
+        seed:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Seed
+          description: Seed for this shot; defaults to the scene seed + index.
+      type: object
+      title: Shot
+    ShotsRequest:
+      properties:
+        image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Url
+          description: Plate for the first shot (public URL).
+        image_base64:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Image Base64
+          description: Plate for the first shot (base64 / data URI).
+        from_job:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: From Job
+          description: Start from a frame of an earlier job's clip.
+        from_timestamp_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: From Timestamp S
+          description: 'With from_job: which frame to start from.'
+        prompts:
+          items:
+            type: string
+          type: array
+          title: Prompts
+          description: One prompt per shot, in order (1-8).
+        shots:
+          items:
+            $ref: '#/components/schemas/Shot'
+          type: array
+          title: Shots
+          description: 'Alternative to prompts: per-shot prompt/duration/seed.'
+        duration_s:
+          type: number
+          title: Duration S
+          description: Default length of each shot.
+          default: 3.0
+        tier:
+          type: string
+          title: Tier
+          description: generative | auto | still2motion (applies to every shot).
+          default: generative
+        seed:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Seed
+          description: Base seed; shot i uses seed + i when it has none.
+        prompt:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Prompt
+          description: Shared prompt used for every shot that has none.
+        stitch:
+          type: boolean
+          title: Stitch
+          description: Join the shots into one clip (ffmpeg, CPU only).
+          default: true
+        output_width:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Output Width
+          description: Delivery width for the scene (default 1080). Send 0 to keep the Space's size.
+          default: 1080
+        output_height:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Output Height
+          description: Delivery height for the scene (default 1920). Send 0 to keep the Space's size.
+          default: 1920
+        fps:
+          type: integer
+          title: Fps
+          description: Only used by the deterministic tier.
+          default: 24
+        width:
+          type: integer
+          title: Width
+          description: Only used by the deterministic tier.
+          default: 720
+        height:
+          type: integer
+          title: Height
+          description: Only used by the deterministic tier.
+          default: 1280
+        motion:
+          type: string
+          title: Motion
+          description: Only used by the deterministic tier.
+          default: push_in
+      type: object
+      title: ShotsRequest
     ValidationError:
       properties:
         loc:
@@ -350,3 +684,111 @@ components:
       - warmup_ms
       - version
       title: WarmupResult
+x-error-catalog:
+- code: IMAGE_REQUIRED
+  http: 422
+  meaning: not exactly one of image_url, image_base64, from_job
+  checked: '2026-12-28'
+- code: INVALID_INPUT
+  http: 422
+  meaning: a field failed validation; details.field names it
+  checked: '2026-12-28'
+- code: IMAGE_TOO_LARGE
+  http: 422
+  meaning: image or audio over 12 MB
+- code: IMAGE_UNSUPPORTED
+  http: 422
+  meaning: image_url content-type is not image/*
+- code: IMAGE_FETCH_FAILED
+  http: 422
+  meaning: image_url could not be resolved or fetched
+- code: RATE_LIMITED
+  http: 429
+  meaning: over 30 requests/hour per client IP, burst 5; Retry-After set
+- code: QUEUE_FULL
+  http: 429
+  meaning: 'queue at capacity (20); Retry-After: 5'
+- code: JOB_NOT_FOUND
+  http: 404
+  meaning: no such job
+  checked: '2026-12-28'
+- code: JOB_EXPIRED
+  http: 410
+  meaning: the clip or its frames are past retention
+- code: JOB_NOT_READY
+  http: 409
+  meaning: video requested while running, or cancel attempted on a running render
+- code: JOB_CANCELED
+  http: 200
+  meaning: error.code on a job the client canceled
+- code: GPU_TIER_DISABLED
+  http: 503
+  meaning: 'tier: gpu is not enabled on this deployment'
+- code: GPU_QUOTA_EXHAUSTED
+  http: 503
+  meaning: the generative allowance is gone; tier=generative is refused rather than degraded
+- code: TIER_TOO_HEAVY
+  http: 422
+  meaning: 'more shots than this deployment allows (max_shots: 1)'
+  checked: '2026-12-28'
+- code: TIER_PAUSED
+  http: 503
+  meaning: the tier is switched off
+- code: PLATE_TOO_SMALL
+  http: 422
+  meaning: 2.5d plate below the 640 px min side
+- code: PLATE_WRONG_ASPECT
+  http: 422
+  meaning: 2.5d plate aspect outside 0.75
+- code: PLATE_UNREADABLE
+  http: 422
+  meaning: 2.5d plate could not be read
+- code: PLATE_FLAT_SHOT
+  http: 422
+  meaning: 'the 2.5d quality gate refused the plate: the move does not beat a flat zoom (needs corr >= 0.30 and a 0.15 margin)'
+  checked: '2026-12-28'
+  note: returned as the job's error after the job runs, with job status failed
+- code: GENERATIVE_FAILED
+  http: 502
+  meaning: the Space failed, including a failed engine=space frame
+- code: RENDER_FAILED
+  http: 500
+  meaning: the local renderer failed
+- code: TIMEOUT
+  http: 504
+  meaning: the render exceeded its timeout
+- code: NOT_FOUND
+  http: 404
+  meaning: unknown path
+  checked: '2026-12-28'
+- code: METHOD_NOT_ALLOWED
+  http: 405
+  meaning: wrong method for this path
+- code: INTERNAL
+  http: 500
+  meaning: unhandled error
+x-limits-verified:
+  checked_at: 2026-12-28T19:45Z
+  duration_s:
+  - 1.0
+  - 8.0
+  fps:
+  - 12
+  - 30
+  min_side: 128
+  max_width: 1280
+  max_height: 1280
+  image_max_bytes: 12582912
+  prompt_max_chars: 2000
+  rate_limit_per_hour: 30
+  rate_limit_burst: 5
+  queue_capacity: 20
+  video_ttl_s: 3600
+  job_row_ttl_s: 86400
+  max_shots_per_scene: 1
+  still2motion_measured_s:
+    3s_at_480x854: 24.6
+  generative_runs_per_day:
+    low: 4
+    high: 5
+  cold_start_s: 50-60 after 15 minutes idle

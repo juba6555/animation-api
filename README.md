@@ -91,6 +91,9 @@ fails. `/v1/models` and `/v1/limits` say all of this in machine-readable form.
 
 ## API reference
 
+The precise contract - every endpoint, field, error code and limit, checked against the live service on
+2026-12-28 - is in [API.md](API.md). The machine-readable copy is [API_SPEC.yaml](API_SPEC.yaml).
+
 | Endpoint | Method | What it does |
 |---|---|---|
 | `/health` | GET | Process alive, plus a `persist` block (durable-record attempts, failures today, consecutive failures, last error) and `alerts.persist_degraded`. Always 200 while the app runs. |
@@ -100,8 +103,10 @@ fails. `/v1/models` and `/v1/limits` say all of this in machine-readable form.
 | `/v1/jobs/{job_id}/video` | GET | The MP4. `409 JOB_NOT_READY` while the job is running, `410 JOB_EXPIRED` after retention. |
 | `/v1/jobs/{job_id}/frame` | POST | One frame of a finished clip, as base64 PNG. `engine: "local"` (default) uses ffmpeg on our CPU: no GPU, no quota. `engine: "space"` uses the Space's `/extract_frame`. |
 | `/v1/jobs/{job_id}` | DELETE | Cancels a queued job. A running render cannot be canceled (`409`). |
+| `/v1/shots` | POST | A scene of shots in one call. This deployment allows 1 shot per scene (`422 TIER_TOO_HEAVY` for more), so a longer scene is chained by the caller. |
 | `/v1/models` | GET | Tiers and whether each is available right now. |
 | `/v1/limits` | GET | Live limits, queue depth, and the generative tier's quota state. |
+| `/v1/quota` | GET | Quota snapshot: GPU-seconds remaining and generative runs left today. |
 | `/v1/warmup` | POST | Renders a tiny test clip so the next real request does not pay cold-start cost. |
 
 ### `POST /v1/generate`
@@ -125,12 +130,18 @@ fails. `/v1/models` and `/v1/limits` say all of this in machine-readable form.
 - `tier`: **`generative` is the default.** It means real generated motion, or a clear failure
   (`503 GPU_QUOTA_EXHAUSTED`, or a job that parks until the allowance resets) — never a quieter clip.
   `auto` is an explicit opt-in to the deterministic fallback, and anything it returns is marked
-  `degraded` with a reason. `still2motion` is CPU only and never touches a GPU.
+  `degraded` with a reason. `still2motion` is CPU only and never touches a GPU. `2.5d` is the CPU depth-parallax renderer (one
+  plate, a depth map, a mouth that follows narration) and never touches the GPU allowance either. `gpu`
+  is refused with `503 GPU_TIER_DISABLED` on this deployment.
 - `motion`: `push_in`, `pull_out`, `pan_right`, `pan_left`, `handheld` — used only by `still2motion`.
 - `seed` makes the deterministic tier reproducible byte for byte.
 - Send `Idempotency-Key: <your key>` so a retry returns the original job instead of a second render.
 
 ### Scenes: many shots in one call
+
+> **This deployment allows 1 shot per scene** (`MAX_SHOTS_PER_SCENE=1`): asking for more returns
+> `422 TIER_TOO_HEAVY` before any render. Build a longer scene by chaining `POST /v1/jobs/{id}/frame`
+> into `from_job`.
 
 `POST /v1/shots` builds a whole scene from one plate and a list of prompts. Each shot is a normal job
 (so each one is inspectable, downloadable and durable on its own), the hand-off between shots is a frame
@@ -395,8 +406,11 @@ message says so.
 Every `/v1` failure is JSON: `{"error": {"code", "message", "request_id", "details"}}`.
 Stable codes: `INVALID_INPUT`, `IMAGE_REQUIRED`, `IMAGE_TOO_LARGE`, `IMAGE_UNSUPPORTED`,
 `IMAGE_FETCH_FAILED`, `RATE_LIMITED`, `QUEUE_FULL`, `JOB_NOT_FOUND`, `JOB_EXPIRED`,
-`JOB_NOT_READY`, `GPU_TIER_DISABLED`, `RENDER_FAILED`, `TIMEOUT`, `NOT_FOUND`,
-`METHOD_NOT_ALLOWED`, `INTERNAL`. API errors never return HTML.
+`JOB_NOT_READY`, `JOB_CANCELED`, `GPU_TIER_DISABLED`, `GPU_QUOTA_EXHAUSTED`, `TIER_TOO_HEAVY`,
+`TIER_PAUSED`, `PLATE_TOO_SMALL`, `PLATE_WRONG_ASPECT`, `PLATE_UNREADABLE`, `PLATE_FLAT_SHOT`,
+`GENERATIVE_FAILED`, `RENDER_FAILED`, `TIMEOUT`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `INTERNAL`.
+API errors never return HTML. The full catalog with HTTP status and which codes were checked live is in
+[API.md](API.md#errors).
 
 ## Results survive a restart
 
